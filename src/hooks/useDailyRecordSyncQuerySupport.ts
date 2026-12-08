@@ -12,8 +12,8 @@ import {
   readPostDeployRecentRecordRefreshMarker,
 } from '@/services/config/postDeployRecentRecordRefresh';
 
-const REMOTE_HYDRATION_IDLE_TIMEOUT_MS = 1_200;
-const REMOTE_HYDRATION_FALLBACK_DELAY_MS = 150;
+const REMOTE_HYDRATION_IDLE_TIMEOUT_MS = 80;
+const REMOTE_HYDRATION_FALLBACK_DELAY_MS = 16;
 
 let syncDailyRecordUseCasePromise: Promise<
   typeof import('@/application/daily-record/syncDailyRecordUseCase')

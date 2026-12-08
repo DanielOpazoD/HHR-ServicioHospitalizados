@@ -237,4 +237,35 @@ describe('authAccessResolution', () => {
       allowCachedRole: true,
     });
   });
+
+  it('authorizes immediately via signed role claim without blocking on config lookup and signs out if revoked in background', async () => {
+    let releaseLookup:
+      | ((value: { allowed: boolean; role?: string; resolution: string }) => void)
+      | undefined;
+    mockResolveUserRoleClaim.mockResolvedValue('admin');
+    mockResolveGeneralLoginAccessForEmail.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          releaseLookup = resolve;
+        })
+    );
+
+    const result = await authorizeFirebaseUser({
+      uid: 'claim-user-1',
+      email: 'claim@hospital.cl',
+    } as never);
+
+    expect(result).toEqual({
+      uid: 'claim-user-1',
+      email: 'claim@hospital.cl',
+      role: 'admin',
+    });
+    expect(mockFirebaseSignOut).not.toHaveBeenCalled();
+
+    releaseLookup?.({ allowed: false, resolution: 'unauthorized' });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(mockFirebaseSignOut).toHaveBeenCalledTimes(1);
+  });
 });

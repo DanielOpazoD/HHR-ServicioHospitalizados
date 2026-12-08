@@ -110,10 +110,12 @@ export const useLoginPageController = (
     markGoogleLoginAttemptHint();
 
     try {
-      const outcome = await executeGoogleSignIn();
+      const attempt = executeGoogleSignIn();
+      // Preload shell + census chunks in parallel while the user completes the Google popup.
+      warmDefaultPostLoginRoute();
+      const outcome = await attempt;
       if (outcome.status === 'success') {
         clearGoogleLoginAttemptHint();
-        warmDefaultPostLoginRoute();
         onLoginSuccess();
         return;
       }

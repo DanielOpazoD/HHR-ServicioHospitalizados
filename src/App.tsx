@@ -28,14 +28,11 @@ import { DefaultRepositoryProvider } from '@/services/RepositoryContext';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from '@/config/queryClient';
 import { useAppBootstrapState } from '@/app-shell/bootstrap/useAppBootstrapState';
-import { lazyWithRetry } from '@/utils/lazyWithRetry';
+import {
+  LazyAuthenticatedAppShell,
+  useLoadedAuthenticatedAppShell,
+} from '@/app-shell/bootstrap/authenticatedRoutePreloadController';
 import { markPerf } from '@/shared/runtime/perfAudit';
-
-const AuthenticatedAppShell = lazyWithRetry(() =>
-  import('@/app-shell/runtime/AuthenticatedAppShell').then(module => ({
-    default: module.AuthenticatedAppShell,
-  }))
-);
 
 const VersionedAppShell = ({ children }: { children: React.ReactNode }) => (
   <VersionProvider>
@@ -83,6 +80,13 @@ function App() {
   const isPrescriptionsUploadRoute = pathname.startsWith('/recetas/upload');
   const isPrescriptionsVisorRoute = pathname.startsWith('/recetas/visor');
   const isPrescriptionsAdminRoute = pathname.startsWith('/admin/recetas-config');
+  const isMainAuthenticatedShellRoute =
+    !isWoundCareMobileUploadRoute &&
+    !isPrescriptionsUploadRoute &&
+    bootstrapState.status === 'authenticated' &&
+    !isPrescriptionsVisorRoute &&
+    !isPrescriptionsAdminRoute;
+  const loadedAuthenticatedShell = useLoadedAuthenticatedAppShell(isMainAuthenticatedShellRoute);
   const loadingScreenMode =
     bootstrapState.status === 'loading'
       ? resolveRuntimeLoadingScreenMode({
@@ -167,10 +171,21 @@ function App() {
     );
   }
 
+  if (loadedAuthenticatedShell) {
+    return (
+      <VersionedAppShell>
+        {React.createElement(loadedAuthenticatedShell, {
+          auth: bootstrapState.auth,
+          dateNav: bootstrapState.dateNav,
+        })}
+      </VersionedAppShell>
+    );
+  }
+
   return (
     <VersionedAppShell>
       <React.Suspense fallback={<BootstrapRouteChrome />}>
-        <AuthenticatedAppShell auth={bootstrapState.auth} dateNav={bootstrapState.dateNav} />
+        <LazyAuthenticatedAppShell auth={bootstrapState.auth} dateNav={bootstrapState.dateNav} />
       </React.Suspense>
     </VersionedAppShell>
   );

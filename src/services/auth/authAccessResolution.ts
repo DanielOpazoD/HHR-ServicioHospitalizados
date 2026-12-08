@@ -27,11 +27,36 @@ const rejectUnauthorizedUser = async (
   throw new Error(message);
 };
 
+const readSafeSignedRoleClaim = async (user: User): Promise<UserRole | null> => {
+  try {
+    return await resolveUserRoleClaim(user);
+  } catch {
+    return null;
+  }
+};
+
 export const authorizeFirebaseUser = async (
   user: User,
   options?: AuthRuntimeOptions
 ): Promise<AuthUser> => {
   const authRuntime = resolveAuthRuntime(options);
+  const fastPathClaimRole = await readSafeSignedRoleClaim(user);
+  if (fastPathClaimRole) {
+    // Admit immediately with the cryptographically signed Firebase custom claim
+    // while revalidating against config/roles in the background (deduplicated with
+    // the auth observer). Revoked accounts are signed out as soon as the server
+    // responds, and Firestore rules independently enforce config/roles on every RPC.
+    void resolveGeneralLoginAccessForEmail(user.email || '')
+      .then(result => {
+        if (!result.allowed && result.resolution === 'unauthorized') {
+          return firebaseSignOut(authRuntime.auth);
+        }
+        return undefined;
+      })
+      .catch(() => {});
+    return toAuthUser(user, fastPathClaimRole);
+  }
+
   const { allowed, role, resolution } = await resolveGeneralLoginAccessForEmail(user.email || '');
   if (allowed && role) {
     return toAuthUser(user, role);

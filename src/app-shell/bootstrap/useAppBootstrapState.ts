@@ -133,6 +133,18 @@ const useSyncFirestoreStatus = (remoteSyncState: AuthContextType['remoteSyncStat
       return;
     }
 
+    let cancelled = false;
+    const readyFirestore = defaultFirebaseConfigRuntimeAdapter.readyFirestore;
+    if (readyFirestore && typeof readyFirestore.then === 'function') {
+      void readyFirestore
+        .then(() => {
+          if (!cancelled) {
+            syncState();
+          }
+        })
+        .catch(() => {});
+    }
+
     const intervalId = window.setInterval(() => {
       if (syncState()) {
         window.clearInterval(intervalId);
@@ -140,6 +152,7 @@ const useSyncFirestoreStatus = (remoteSyncState: AuthContextType['remoteSyncStat
     }, FIRESTORE_RUNTIME_POLL_MS);
 
     return () => {
+      cancelled = true;
       window.clearInterval(intervalId);
     };
   }, [remoteSyncState]);

@@ -264,4 +264,89 @@ describe('authSession', () => {
       })
     );
   });
+
+  it('emits authorized immediately from signed token claim while revalidating in background', async () => {
+    let releaseServerRole: ((role: string | null) => void) | undefined;
+    mockResolveFirebaseUserRole.mockImplementationOnce(
+      () =>
+        new Promise<string | null>(resolve => {
+          releaseServerRole = resolve;
+        })
+    );
+
+    const callback = vi.fn();
+    onAuthSessionStateChange(callback);
+    await flushObserverRegistration();
+
+    const eventPromise = authStateCallback?.(
+      createFirebaseUserMock({
+        uid: 'fast-1',
+        email: 'fast@hospital.cl',
+        getIdTokenResult: vi.fn().mockResolvedValue({ claims: { role: 'admin' } }),
+      })
+    );
+
+    await vi.waitFor(() => {
+      expect(callback).toHaveBeenCalledTimes(1);
+    });
+    expect(callback).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: 'authorized',
+        user: expect.objectContaining({ uid: 'fast-1', role: 'admin' }),
+      })
+    );
+
+    releaseServerRole?.('admin');
+    await eventPromise;
+    expect(callback).toHaveBeenCalledTimes(1);
+  });
+
+  it('revokes fast-path session if background server revalidation reports unauthorized', async () => {
+    mockResolveFirebaseUserRole.mockResolvedValueOnce(null);
+
+    const callback = vi.fn();
+    onAuthSessionStateChange(callback);
+    await flushObserverRegistration();
+
+    await authStateCallback?.(
+      createFirebaseUserMock({
+        uid: 'revoked-fast-1',
+        email: 'revoked@hospital.cl',
+        getIdTokenResult: vi.fn().mockResolvedValue({ claims: { role: 'admin' } }),
+      })
+    );
+
+    expect(mockFirebaseSignOut).toHaveBeenCalledTimes(1);
+    expect(callback).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        status: 'unauthorized',
+      })
+    );
+  });
+
+  it('resolves current session immediately from signed claim without waiting for role lookup', async () => {
+    const sessionState = await resolveCurrentAuthSessionState({
+      authRuntime: {
+        ready: Promise.resolve(),
+        auth: mockAuth as never,
+        getCurrentUser: () =>
+          createFirebaseUserMock({
+            uid: 'fast-current-1',
+            email: 'fast-current@hospital.cl',
+            getIdTokenResult: vi.fn().mockResolvedValue({ claims: { role: 'doctor_urgency' } }),
+          }) as never,
+      },
+    });
+
+    expect(mockResolveFirebaseUserRole).not.toHaveBeenCalled();
+    expect(sessionState).toEqual(
+      expect.objectContaining({
+        status: 'authorized',
+        user: expect.objectContaining({
+          uid: 'fast-current-1',
+          role: 'doctor_urgency',
+        }),
+      })
+    );
+  });
 });

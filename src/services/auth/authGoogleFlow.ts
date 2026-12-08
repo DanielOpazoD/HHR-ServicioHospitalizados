@@ -18,6 +18,7 @@ import {
   recordAuthOperationalError,
 } from '@/services/auth/authOperationalTelemetry';
 import { signInWithGoogleRedirect } from '@/services/auth/authFallback';
+import { clearRecentAuthRoleLookups } from '@/services/auth/authRoleLookup';
 import { type AuthRuntime, defaultAuthRuntime } from '@/services/firebase-runtime/authRuntime';
 
 const GOOGLE_POPUP_AUTH_TIMEOUT_MS = 30_000;
@@ -29,7 +30,14 @@ interface AuthRuntimeOptions {
 const resolveAuthRuntime = ({ authRuntime }: AuthRuntimeOptions = {}): AuthRuntime =>
   authRuntime ?? defaultAuthRuntime;
 
+const shouldCheckE2EPopupRuntime = (): boolean =>
+  import.meta.env.VITE_E2E_MODE === 'true' ||
+  import.meta.env.MODE === 'test' ||
+  (typeof window !== 'undefined' &&
+    (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'));
+
 const waitForE2EPopupDelay = async (): Promise<void> => {
+  if (!shouldCheckE2EPopupRuntime()) return;
   const { consumeE2EPopupDelayMs } = await import('@/services/auth/authE2EPopupRuntime');
   const e2ePopupDelayMs = consumeE2EPopupDelayMs();
   if (e2ePopupDelayMs > 0) {
@@ -38,6 +46,7 @@ const waitForE2EPopupDelay = async (): Promise<void> => {
 };
 
 const resolveE2EPopupUser = async (): Promise<AuthUser | null> => {
+  if (!shouldCheckE2EPopupRuntime()) return null;
   const { consumeE2EPopupErrorCode, consumeE2EPopupMockUser } =
     await import('@/services/auth/authE2EPopupRuntime');
   const e2ePopupErrorCode = consumeE2EPopupErrorCode();
@@ -95,6 +104,7 @@ export const signInWithGoogle = async (options?: AuthRuntimeOptions): Promise<Au
   withGoogleLoginLock(async () => {
     const authRuntime = resolveAuthRuntime(options);
     try {
+      clearRecentAuthRoleLookups();
       await authRuntime.ready;
       await waitForE2EPopupDelay();
 

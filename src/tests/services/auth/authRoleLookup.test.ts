@@ -15,6 +15,7 @@ vi.mock('firebase/functions', () => ({
 
 import {
   AUTH_ROLE_LOOKUP_UNAVAILABLE_CODE,
+  clearRecentAuthRoleLookups,
   createAuthRoleLookupService,
   getDynamicRoleForEmail,
   resolveCallableRole,
@@ -23,6 +24,7 @@ import {
 describe('authRoleLookup', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    clearRecentAuthRoleLookups();
     getFunctionsMock.mockResolvedValue({});
   });
 
@@ -72,5 +74,35 @@ describe('authRoleLookup', () => {
     });
 
     await expect(service.getDynamicRoleForEmail('viewer@hospital.cl')).resolves.toBe('viewer');
+  });
+
+  it('deduplicates concurrent lookups and reuses recent results until cleared', async () => {
+    let releaseLookup: ((value: { data: { role: string } }) => void) | undefined;
+    const checkUserRoleCall = vi.fn().mockImplementation(
+      () =>
+        new Promise<{ data: { role: string } }>(resolve => {
+          releaseLookup = resolve;
+        })
+    );
+    httpsCallableMock.mockReturnValue(checkUserRoleCall);
+    const service = createAuthRoleLookupService();
+
+    const first = service.getDynamicRoleForEmail('doctor@hospital.cl');
+    const second = service.getDynamicRoleForEmail('DOCTOR@hospital.cl');
+
+    await vi.waitFor(() => {
+      expect(checkUserRoleCall).toHaveBeenCalledTimes(1);
+    });
+    releaseLookup?.({ data: { role: 'admin' } });
+    await expect(Promise.all([first, second])).resolves.toEqual(['admin', 'admin']);
+    expect(checkUserRoleCall).toHaveBeenCalledTimes(1);
+
+    await expect(service.getDynamicRoleForEmail('doctor@hospital.cl')).resolves.toBe('admin');
+    expect(checkUserRoleCall).toHaveBeenCalledTimes(1);
+
+    service.clearRecentLookups();
+    checkUserRoleCall.mockResolvedValueOnce({ data: { role: 'viewer' } });
+    await expect(service.getDynamicRoleForEmail('doctor@hospital.cl')).resolves.toBe('viewer');
+    expect(checkUserRoleCall).toHaveBeenCalledTimes(2);
   });
 });
