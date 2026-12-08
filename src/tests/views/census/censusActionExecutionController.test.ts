@@ -61,6 +61,66 @@ describe('censusActionExecutionController', () => {
     });
   });
 
+  it('allows cross-date copy even when target bed is occupied or blocked on the source day', () => {
+    const record = DataFactory.createMockDailyRecord('2026-12-07', {
+      beds: {
+        R1: DataFactory.createMockPatient('R1', { patientName: 'Paciente Origen' }),
+        R2: DataFactory.createMockPatient('R2', { patientName: 'Otro Paciente Hoy' }),
+        R3: DataFactory.createMockPatient('R3', { patientName: '', isBlocked: true }),
+      },
+    });
+
+    const occupiedTodayResult = resolveMoveOrCopyCommand({
+      actionState: { type: 'copy', sourceBedId: 'R1', targetBedId: 'R2' },
+      record,
+      targetDate: '2026-12-08',
+    });
+    expect(occupiedTodayResult).toEqual({
+      ok: true,
+      value: {
+        kind: 'copyToDate',
+        sourceBedId: 'R1',
+        targetBedId: 'R2',
+        targetDate: '2026-12-08',
+      },
+    });
+
+    const blockedTodayResult = resolveMoveOrCopyCommand({
+      actionState: { type: 'copy', sourceBedId: 'R1', targetBedId: 'R3' },
+      record,
+      targetDate: '2026-12-08',
+    });
+    expect(blockedTodayResult).toEqual({
+      ok: true,
+      value: {
+        kind: 'copyToDate',
+        sourceBedId: 'R1',
+        targetBedId: 'R3',
+        targetDate: '2026-12-08',
+      },
+    });
+  });
+
+  it('still blocks same-day copy when target bed is occupied on the same day', () => {
+    const record = DataFactory.createMockDailyRecord('2026-12-07', {
+      beds: {
+        R1: DataFactory.createMockPatient('R1', { patientName: 'Paciente Origen' }),
+        R2: DataFactory.createMockPatient('R2', { patientName: 'Otro Paciente Hoy' }),
+      },
+    });
+
+    const result = resolveMoveOrCopyCommand({
+      actionState: { type: 'copy', sourceBedId: 'R1', targetBedId: 'R2' },
+      record,
+      targetDate: '2026-12-07',
+    });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.code).toBe('MOVEMENT_VALIDATION_FAILED');
+    }
+  });
+
   it('resolves move command when move state is valid', () => {
     const record = DataFactory.createMockDailyRecord('2026-02-12', {
       beds: {

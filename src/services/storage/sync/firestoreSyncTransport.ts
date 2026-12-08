@@ -91,11 +91,31 @@ interface ResolvedSyncRecordForTask {
   selectedTruth?: SyncQueueSelectedTruth;
 }
 
+const isExplicitClinicalCribRemoval = (
+  erasureBedId: string,
+  changedPaths: string[] | undefined
+): boolean => {
+  if (!changedPaths || changedPaths.length === 0) {
+    return false;
+  }
+
+  const cribSuffix = ' (cuna clínica)';
+  if (!erasureBedId.endsWith(cribSuffix)) {
+    return false;
+  }
+
+  const baseBedId = erasureBedId.slice(0, -cribSuffix.length);
+  return changedPaths.includes(`beds.${baseBedId}.clinicalCrib`);
+};
+
 const assertOutboxReplayDoesNotErasePatients = (
   remoteRecord: DailyRecord,
-  candidateRecord: DailyRecord
+  candidateRecord: DailyRecord,
+  changedPaths?: string[]
 ): void => {
-  const erasures = findPatientErasures(remoteRecord, candidateRecord);
+  const erasures = findPatientErasures(remoteRecord, candidateRecord).filter(
+    entry => !isExplicitClinicalCribRemoval(entry.bedId, changedPaths)
+  );
   if (erasures.length === 0) {
     return;
   }
@@ -136,7 +156,7 @@ const resolveRecordForSyncTask = async (
 
   if (!shouldRevalidateAgainstRemote(remoteLastUpdated, task.syncContract?.expectedVersion)) {
     assertSyncQueueConcurrency(record, remoteLastUpdated);
-    assertOutboxReplayDoesNotErasePatients(remoteRecord, record);
+    assertOutboxReplayDoesNotErasePatients(remoteRecord, record, task.syncContract?.changedPaths);
     return {
       record,
       resolution: 'accepted',
@@ -178,7 +198,11 @@ const resolveRecordForSyncTask = async (
     );
   }
 
-  assertOutboxReplayDoesNotErasePatients(remoteRecord, consistency.record);
+  assertOutboxReplayDoesNotErasePatients(
+    remoteRecord,
+    consistency.record,
+    task.syncContract?.changedPaths
+  );
 
   return {
     record: consistency.record,

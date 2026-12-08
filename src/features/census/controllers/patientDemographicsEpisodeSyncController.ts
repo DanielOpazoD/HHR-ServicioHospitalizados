@@ -24,6 +24,8 @@ const EPISODE_DEMOGRAPHIC_FIELDS = [
   'age',
   'birthDate',
   'insurance',
+  'admissionDate',
+  'admissionTime',
   'admissionOrigin',
   'admissionOriginDetails',
   'origin',

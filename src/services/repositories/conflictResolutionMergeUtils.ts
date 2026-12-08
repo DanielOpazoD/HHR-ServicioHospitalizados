@@ -23,6 +23,7 @@ import {
 } from '@/services/repositories/conflictResolutionTrace';
 import {
   filterDeviceDetailsToActiveOrRetired,
+  resolveClinicalCribMerge,
   shouldKeepExplicitLocalCensusValue,
 } from '@/services/repositories/conflictResolutionPatientMergeGuards';
 import {
@@ -326,14 +327,12 @@ export const mergePatientData = (
     }
 
     if (key === 'clinicalCrib') {
-      merged[key] = mergePatientData(
-        remoteValue as PatientData | undefined,
-        localValue as PatientData | undefined,
-        preferLocal,
-        traceContext,
-        `${pathPrefix}.${key}`,
-        isExplicitlyChangedPath
-      );
+      const mergedCrib = resolveClinicalCribMerge({
+        remoteValue, localValue, preferLocal, isExplicitlyChangedPath, pathPrefix, traceContext,
+        mergeNestedPatient: (remoteCrib, localCrib, path) =>
+          mergePatientData(remoteCrib, localCrib, preferLocal, traceContext, path, isExplicitlyChangedPath),
+      });
+      if (mergedCrib) merged[key] = mergedCrib;
       return;
     }
 

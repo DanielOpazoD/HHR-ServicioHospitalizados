@@ -39,6 +39,24 @@ export const resolveMoveOrCopyCommand = ({
     return failWithCode('BED_REFERENCE_MISSING', 'Cama de origen o destino no especificada.');
   }
 
+  const isCrossDateCopy = Boolean(
+    actionState.type === 'copy' && targetDate && targetDate !== record.date
+  );
+
+  if (isCrossDateCopy) {
+    const sourcePatient = record.beds[actionState.sourceBedId];
+    if (!sourcePatient?.patientName?.trim()) {
+      return failWithCode('MOVEMENT_VALIDATION_FAILED', 'No hay paciente en la cama de origen.');
+    }
+
+    return ok({
+      kind: 'copyToDate',
+      sourceBedId: actionState.sourceBedId,
+      targetBedId: actionState.targetBedId,
+      targetDate: targetDate as string,
+    });
+  }
+
   const validation = CensusManager.validateMovement(actionState, record);
   if (!validation.isValid) {
     return failWithCode('MOVEMENT_VALIDATION_FAILED', validation.error || 'Movimiento inválido.');

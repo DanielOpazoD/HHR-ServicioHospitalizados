@@ -274,7 +274,7 @@ describe('dailyRecordRepositoryWriteService outbox fallback', () => {
     );
   });
 
-  it('blocks partial admissionDate edits after the first observed day', async () => {
+  it('allows correcting partial admissionDate to a past date and blocks future dates after firstSeenDate', async () => {
     const current = buildRecord('2026-03-05');
     current.beds = {
       R1: {
@@ -285,16 +285,20 @@ describe('dailyRecordRepositoryWriteService outbox fallback', () => {
     };
 
     vi.mocked(getRecordFromIndexedDB).mockResolvedValueOnce(current);
-
-    const result = await updatePartialDetailed('2026-03-05', {
-      'beds.R1.admissionDate': '2026-03-02',
+    const pastResult = await updatePartialDetailed('2026-03-05', {
+      'beds.R1.admissionDate': '2026-02-26',
     });
+    expect(pastResult.outcome).toBe('clean');
+    expect(pastResult.savedLocally).toBe(true);
+    expect(pastResult.updatedRemotely).toBe(true);
 
-    expect(result.outcome).toBe('blocked');
-    expect(result.consistencyState).toBe('blocked_validation');
-    expect(result.blockingReason).toBe('validation');
-    expect(saveToIndexedDB).not.toHaveBeenCalled();
-    expect(updateRecordPartialToFirestore).not.toHaveBeenCalled();
+    vi.mocked(getRecordFromIndexedDB).mockResolvedValueOnce(current);
+    const futureResult = await updatePartialDetailed('2026-03-05', {
+      'beds.R1.admissionDate': '2026-03-10',
+    });
+    expect(futureResult.outcome).toBe('blocked');
+    expect(futureResult.consistencyState).toBe('blocked_validation');
+    expect(futureResult.blockingReason).toBe('validation');
   });
 
   it('allows unrelated bed edits when an existing episode already has a suspicious admissionDate', async () => {

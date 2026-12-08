@@ -65,11 +65,13 @@ export const executeMoveOrCopyController = async ({
   if (command.kind === 'copyToDate') {
     try {
       await actions.copyPatientToDate(command.sourceBedId, command.targetDate, command.targetBedId);
-    } catch {
-      return failWithCode(
-        'COPY_TO_DATE_FAILED',
-        'No se pudo copiar el paciente a la fecha seleccionada.'
-      );
+    } catch (error) {
+      const message =
+        error instanceof Error &&
+        (error.message.includes('La cama de destino') || error.message.includes('No hay paciente'))
+          ? error.message
+          : 'No se pudo copiar el paciente a la fecha seleccionada.';
+      return failWithCode('COPY_TO_DATE_FAILED', message);
     }
   } else {
     actions.moveOrCopyPatient(command.movementType, command.sourceBedId, command.targetBedId);

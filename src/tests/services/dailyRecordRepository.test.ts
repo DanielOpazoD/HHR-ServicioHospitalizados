@@ -5,7 +5,10 @@
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { getForDate } from '@/services/repositories/dailyRecordRepositoryReadService';
-import { initializeDay } from '@/services/repositories/dailyRecordRepositoryInitializationService';
+import {
+  copyPatientToDateDetailed,
+  initializeDay,
+} from '@/services/repositories/dailyRecordRepositoryInitializationService';
 import { save, updatePartial } from '@/services/repositories/dailyRecordRepositoryWriteService';
 import { syncWithFirestore } from '@/services/repositories/dailyRecordRepositorySyncService';
 import { deleteDailyRecordAcrossStores as deleteDay } from '@/services/repositories/dailyRecordRepositoryFacadeSupport';
@@ -381,6 +384,62 @@ describe('DailyRecordRepository (Expanded)', () => {
       expect(initialized.beds.R1.patientName).toBe('Paciente Legacy');
       expect(initialized.beds.R1.clinicalEvents).toHaveLength(1);
       expect(initialized.beds.R1.clinicalEvents?.[0]?.note).toBeUndefined();
+    });
+  });
+
+  describe('copyPatientToDateDetailed', () => {
+    it('copies patient to a free bed on another day even when that bed is occupied on source day', async () => {
+      const sourceDay = createMockRecord('2026-12-07');
+      sourceDay.beds = {
+        R1: createValidPatient('R1', { patientName: 'Paciente Origen', rut: '11.111.111-1' }),
+        R2: createValidPatient('R2', { patientName: 'Ocupante Ayer', rut: '22.222.222-2' }),
+      };
+      const targetDay = createMockRecord('2026-12-08');
+      targetDay.beds = {
+        R1: createValidPatient('R1', { patientName: 'Otro Paciente Hoy', rut: '33.333.333-3' }),
+        R2: createValidPatient('R2', { patientName: '', rut: '' }),
+      };
+      await save(sourceDay);
+      await save(targetDay);
+
+      await copyPatientToDateDetailed('2026-12-07', 'R1', '2026-12-08', 'R2');
+
+      const updatedTarget = await getForDate('2026-12-08', false);
+      expect(updatedTarget?.beds.R2.patientName).toBe('Paciente Origen');
+    });
+
+    it('rejects copying when target bed is occupied on destination day', async () => {
+      const sourceDay = createMockRecord('2026-12-07');
+      sourceDay.beds = {
+        R1: createValidPatient('R1', { patientName: 'Paciente Origen', rut: '11.111.111-1' }),
+      };
+      const targetDay = createMockRecord('2026-12-08');
+      targetDay.beds = {
+        R2: createValidPatient('R2', { patientName: 'Ya Ocupada Hoy', rut: '44.444.444-4' }),
+      };
+      await save(sourceDay);
+      await save(targetDay);
+
+      await expect(
+        copyPatientToDateDetailed('2026-12-07', 'R1', '2026-12-08', 'R2')
+      ).rejects.toThrow('La cama de destino ya está ocupada en la fecha seleccionada.');
+    });
+
+    it('rejects copying when target bed is blocked on destination day', async () => {
+      const sourceDay = createMockRecord('2026-12-07');
+      sourceDay.beds = {
+        R1: createValidPatient('R1', { patientName: 'Paciente Origen', rut: '11.111.111-1' }),
+      };
+      const targetDay = createMockRecord('2026-12-08');
+      targetDay.beds = {
+        R2: createValidPatient('R2', { patientName: '', rut: '', isBlocked: true }),
+      };
+      await save(sourceDay);
+      await save(targetDay);
+
+      await expect(
+        copyPatientToDateDetailed('2026-12-07', 'R1', '2026-12-08', 'R2')
+      ).rejects.toThrow('La cama de destino está bloqueada en la fecha seleccionada.');
     });
   });
 

@@ -2,6 +2,7 @@ import type { DailyRecordBedLayoutState } from '@/types/domain/dailyRecordSlices
 import type { DailyRecordPatch } from '@/types/domain/dailyRecordPatch';
 import { BEDS, EXTRA_BEDS } from '@/constants/beds';
 import { createEmptyPatient } from '@/services/factories/patientFactory';
+import { hasValidClinicalCrib } from '@/shared/census/clinicalCribPolicy';
 
 export const normalizeDailyRecordInvariants = <T extends DailyRecordBedLayoutState>(
   record: T
@@ -37,7 +38,11 @@ export const normalizeDailyRecordInvariants = <T extends DailyRecordBedLayoutSta
     }
 
     if (updatedPatient.clinicalCrib) {
-      if (updatedPatient.clinicalCrib.bedId !== bedId) {
+      if (!hasValidClinicalCrib(updatedPatient.clinicalCrib)) {
+        updatedPatient.clinicalCrib = undefined;
+        patches[`beds.${bedId}.clinicalCrib`] = null;
+        patientModified = true;
+      } else if (updatedPatient.clinicalCrib.bedId !== bedId) {
         updatedPatient.clinicalCrib = {
           ...updatedPatient.clinicalCrib,
           bedId: bedId,

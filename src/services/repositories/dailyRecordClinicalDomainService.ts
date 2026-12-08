@@ -12,6 +12,7 @@ import {
 } from '@/services/repositories/dailyRecordHandoffDomainService';
 import { touchDailyRecordLastUpdated } from '@/services/repositories/dailyRecordMetadataDomainService';
 import { normalizePatientUpcForBed } from '@/shared/census/upcBedPolicy';
+import { normalizeClinicalCribObject } from '@/shared/census/clinicalCribPolicy';
 
 const normalizeComparablePatientName = (patientName: string | undefined): string =>
   String(patientName || '')
@@ -52,9 +53,14 @@ export const preparePatientForCarryover = (
   inheritPatientHandoffNotes(clonedPatient, sourcePatient);
   inheritPatientMedicalHandoff(clonedPatient, sourcePatient);
 
-  if (clonedPatient.clinicalCrib && sourcePatient.clinicalCrib) {
-    inheritPatientHandoffNotes(clonedPatient.clinicalCrib, sourcePatient.clinicalCrib);
-    inheritPatientMedicalHandoff(clonedPatient.clinicalCrib, sourcePatient.clinicalCrib);
+  const validClonedCrib = normalizeClinicalCribObject(clonedPatient.clinicalCrib);
+  const validSourceCrib = normalizeClinicalCribObject(sourcePatient.clinicalCrib);
+  if (validClonedCrib && validSourceCrib) {
+    clonedPatient.clinicalCrib = validClonedCrib;
+    inheritPatientHandoffNotes(clonedPatient.clinicalCrib, validSourceCrib);
+    inheritPatientMedicalHandoff(clonedPatient.clinicalCrib, validSourceCrib);
+  } else {
+    clonedPatient.clinicalCrib = validClonedCrib;
   }
 
   return normalizePatientUpcForBed(clonedPatient, targetBedId);

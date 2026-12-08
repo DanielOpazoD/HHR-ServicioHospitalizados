@@ -171,13 +171,10 @@ export const resolveAdmissionDateMutationViolation = ({
     return null;
   }
 
+  const normalizedRecordDate = normalizeDateOnly(recordDate);
   const firstSeenDate = normalizeDateOnly(
     nextPatient.firstSeenDate || currentPatient.firstSeenDate
   );
-  if (!firstSeenDate || normalizeDateOnly(recordDate) === firstSeenDate) {
-    return null;
-  }
-
   const currentAdmissionDate = normalizeDateOnly(currentPatient.admissionDate);
   const nextAdmissionDate = normalizeDateOnly(nextPatient.admissionDate);
 
@@ -185,12 +182,23 @@ export const resolveAdmissionDateMutationViolation = ({
     return null;
   }
 
+  // Allow correcting admissionDate on any day of the episode (e.g. restoring an earlier original
+  // admission date after a patient had to be re-entered). Only block future calendar typos beyond
+  // the clinical day upper bound of the record being edited.
+  const upperBoundAnchor = normalizedRecordDate || firstSeenDate;
+  if (!upperBoundAnchor) {
+    return null;
+  }
+  const maxAllowedDate = getNextDay(upperBoundAnchor);
+  if (nextAdmissionDate <= maxAllowedDate) {
+    return null;
+  }
+
   return {
     path,
     patientName: nextPatient.patientName.trim(),
     rut: nextPatient.rut.trim(),
-    message:
-      'La fecha de ingreso solo puede modificarse durante el primer día observado del episodio.',
+    message: `La fecha de ingreso no puede ser posterior al día siguiente del registro (${maxAllowedDate}).`,
     currentAdmissionDate,
     attemptedAdmissionDate: nextAdmissionDate,
     firstSeenDate,
