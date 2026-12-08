@@ -1,5 +1,6 @@
 import { BedDefinition, BedType } from '@/features/census/contracts/censusBedContracts';
 import { hasMeaningfulPatientIdentity } from '@/features/census/controllers/patientIdentityController';
+import { hasValidClinicalCrib } from '@/shared/census/clinicalCribPolicy';
 import type { PatientData } from '@/features/census/types/censusTablePatientContracts';
 import {
   BedTypesById,
@@ -39,7 +40,7 @@ const buildOccupiedBedRows = (bed: BedDefinition, bedData: PatientData): Unified
     },
   ];
 
-  if (bedData.clinicalCrib && !bedData.isBlocked) {
+  if (bedData.clinicalCrib && hasValidClinicalCrib(bedData.clinicalCrib) && !bedData.isBlocked) {
     occupiedRows.push({
       kind: 'occupied',
       id: `${bed.id}-cuna`,

@@ -2,6 +2,7 @@ import type { DailyRecord } from '@/types/domain/dailyRecord';
 import type { PatientData } from '@/services/contracts/patientServiceContracts';
 import { LEGACY_EPISODE_ID_PREFIX } from '@/application/patient-flow/clinicalEpisodeIdPolicy';
 import type { ConflictResolutionTraceContext } from '@/services/repositories/conflictResolutionTrace';
+import { normalizeClinicalCribObject } from '@/shared/census/clinicalCribPolicy';
 
 export interface BedRelocationPair {
   sourceBedId: string;
@@ -186,15 +187,12 @@ export const mergeRelocatedPatientWithSourceEdits = (
     ),
   };
 
-  if (
-    relocatedTarget.clinicalCrib &&
-    sourceReference.clinicalCrib &&
-    isSameRelocatedPatient(sourceReference.clinicalCrib, relocatedTarget.clinicalCrib)
-  ) {
-    merged.clinicalCrib = mergeRelocatedPatientWithSourceEdits(
-      sourceReference.clinicalCrib,
-      relocatedTarget.clinicalCrib
-    );
+  const validTargetCrib = normalizeClinicalCribObject(relocatedTarget.clinicalCrib);
+  const validSourceCrib = normalizeClinicalCribObject(sourceReference.clinicalCrib);
+  if (validTargetCrib && validSourceCrib && isSameRelocatedPatient(validSourceCrib, validTargetCrib)) {
+    merged.clinicalCrib = mergeRelocatedPatientWithSourceEdits(validSourceCrib, validTargetCrib);
+  } else {
+    merged.clinicalCrib = validTargetCrib;
   }
 
   return merged;

@@ -18,7 +18,7 @@ export interface MoveCopyBedOptionModel {
   isOccupied: boolean;
   isDisabled: boolean;
   isSelected: boolean;
-  statusLabel: 'Ocupada' | 'Libre';
+  statusLabel: 'Ocupada' | 'Bloqueada' | 'Libre';
 }
 
 const MOVE_COPY_DATE_OPTIONS: readonly MoveCopyDateOption[] = [
@@ -125,17 +125,19 @@ export const resolveMoveCopyBedOptions = ({
     .filter(bed => (isCopyingToAnotherDate ? true : bed.id !== sourceBedId))
     .map(bed => {
       const isSameSourceBed = bed.id === sourceBedId;
-      const hasPatientName = Boolean(targetRecord?.beds?.[bed.id]?.patientName);
+      const targetBed = targetRecord?.beds?.[bed.id];
+      const hasPatientName = Boolean(targetBed?.patientName?.trim());
+      const isBlocked = Boolean(targetBed?.isBlocked);
       const isSelected = targetBedId === bed.id;
-      const isDisabled = hasPatientName || (isSameSourceBed && !isCopyingToAnotherDate);
+      const isDisabled = hasPatientName || isBlocked || (isSameSourceBed && !isCopyingToAnotherDate);
 
       return {
         id: bed.id,
         name: bed.name,
-        isOccupied: hasPatientName,
+        isOccupied: hasPatientName || isBlocked,
         isDisabled,
         isSelected,
-        statusLabel: hasPatientName ? 'Ocupada' : 'Libre',
+        statusLabel: isBlocked ? 'Bloqueada' : hasPatientName ? 'Ocupada' : 'Libre',
       };
     });
 };

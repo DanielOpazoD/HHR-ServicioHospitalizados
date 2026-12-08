@@ -18,6 +18,7 @@ import {
   resolveNormalizedUpcFlag,
   resolveUpcClassificationFromChecklist,
 } from '@/shared/census/upcBedPolicy';
+import { normalizeClinicalCribObject } from '@/shared/census/clinicalCribPolicy';
 import {
   getClearClinicalDataPatches,
   shouldAnchorFirstSeenDate,
@@ -143,12 +144,15 @@ const buildTargetBedPatient = ({
   targetLocation: PatientData['location'];
 }): PatientData => {
   const cloned = deepClone(patient);
-  if (cloned.clinicalCrib) {
+  const validCrib = normalizeClinicalCribObject(cloned.clinicalCrib);
+  if (validCrib) {
     cloned.clinicalCrib = {
-      ...cloned.clinicalCrib,
+      ...validCrib,
       bedId: targetBedId,
       location: targetLocation,
     };
+  } else {
+    cloned.clinicalCrib = undefined;
   }
 
   return normalizePatientUpcForBed(

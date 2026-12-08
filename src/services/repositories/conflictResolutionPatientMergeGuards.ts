@@ -4,6 +4,72 @@ import {
   isSameEpisodeForExplicitCensusPatch,
 } from '@/services/repositories/explicitLocalCensusPatchPolicy';
 import { isPlainObject } from '@/services/repositories/conflictResolutionUtils';
+import type { ConflictResolutionTraceContext } from '@/services/repositories/conflictResolutionTrace';
+import { normalizeClinicalCribObject } from '@/shared/census/clinicalCribPolicy';
+
+export const resolveClinicalCribMerge = ({
+  remoteValue,
+  localValue,
+  preferLocal,
+  isExplicitlyChangedPath,
+  pathPrefix,
+  traceContext,
+  mergeNestedPatient,
+}: {
+  remoteValue: unknown;
+  localValue: unknown;
+  preferLocal: boolean;
+  isExplicitlyChangedPath: boolean;
+  pathPrefix: string;
+  traceContext?: ConflictResolutionTraceContext;
+  mergeNestedPatient: (
+    remoteCrib: PatientData,
+    localCrib: PatientData,
+    path: string
+  ) => PatientData;
+}): PatientData | undefined => {
+  const remoteCrib = normalizeClinicalCribObject(remoteValue as PatientData | null | undefined);
+  const localCrib = normalizeClinicalCribObject(localValue as PatientData | null | undefined);
+  const cribPath = `${pathPrefix}.clinicalCrib`;
+
+  if (!remoteCrib && !localCrib) {
+    return undefined;
+  }
+
+  if (preferLocal && isExplicitlyChangedPath && !localCrib) {
+    traceContext?.add({
+      path: cribPath,
+      strategy: 'copy_local_value',
+      winner: 'local',
+      reason: 'intentional_local_clinical_crib_remove',
+    });
+    return undefined;
+  }
+
+  if (!remoteCrib && localCrib) {
+    traceContext?.add({
+      path: cribPath,
+      strategy: 'copy_local_value',
+      winner: 'local',
+      reason: 'remote_clinical_crib_missing',
+    });
+    return localCrib;
+  }
+
+  if (!localCrib && remoteCrib) {
+    traceContext?.add({
+      path: cribPath,
+      strategy: 'copy_remote_value',
+      winner: 'remote',
+      reason: 'local_clinical_crib_missing',
+    });
+    return remoteCrib;
+  }
+
+  return normalizeClinicalCribObject(
+    mergeNestedPatient(remoteCrib as PatientData, localCrib as PatientData, cribPath)
+  );
+};
 
 const isEmptyClinicalValue = (value: unknown): boolean =>
   value === '' ||

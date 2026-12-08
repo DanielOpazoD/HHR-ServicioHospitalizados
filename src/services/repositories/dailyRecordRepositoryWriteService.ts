@@ -354,8 +354,12 @@ export const updatePartialDetailed = async (
   return buildPartialUpdateResult(command.date, remoteState, patchedFields);
 };
 
-export const updatePartial = async (date: string, partialData: DailyRecordPatch): Promise<void> => {
-  const result = await updatePartialDetailed(date, partialData);
+export const updatePartial = async (
+  date: string,
+  partialData: DailyRecordPatch,
+  options?: PartialUpdateDailyRecordOptions
+): Promise<void> => {
+  const result = await updatePartialDetailed(date, partialData, options);
   if (result.blockingError) {
     throw result.blockingError;
   }

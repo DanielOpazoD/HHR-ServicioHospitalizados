@@ -66,6 +66,68 @@ describe('patientDemographicsEpisodeSyncController', () => {
     });
   });
 
+  it('propagates corrected admissionDate and admissionTime to previous episode days', async () => {
+    const sourcePatient = DataFactory.createMockPatient('R2', {
+      patientName: 'Margarita Pakarati Tuki',
+      firstSeenDate: '2026-12-06',
+      admissionDate: '2026-12-06',
+      admissionTime: '10:00',
+      rut: '6.335.430-9',
+    });
+    const updatePartial = vi.fn().mockResolvedValue(undefined);
+
+    await harmonizeEpisodeDemographicsHistory({
+      currentDate: '2026-12-08',
+      sourcePatient,
+      updatedFields: {
+        admissionDate: '2026-12-01',
+        admissionTime: '08:30',
+      },
+      dailyRecordReadRepository: {
+        getAvailableDates: vi.fn().mockResolvedValue(['2026-12-06', '2026-12-07', '2026-12-08']),
+        getForDate: vi
+          .fn()
+          .mockResolvedValueOnce(
+            DataFactory.createMockDailyRecord('2026-12-06', {
+              beds: {
+                R2: DataFactory.createMockPatient('R2', {
+                  patientName: 'Margarita Pakarati Tuki',
+                  rut: '6.335.430-9',
+                  firstSeenDate: '2026-12-06',
+                  admissionDate: '2026-12-06',
+                  admissionTime: '10:00',
+                }),
+              },
+            })
+          )
+          .mockResolvedValueOnce(
+            DataFactory.createMockDailyRecord('2026-12-07', {
+              beds: {
+                R4: DataFactory.createMockPatient('R4', {
+                  patientName: 'Margarita Pakarati Tuki',
+                  rut: '6.335.430-9',
+                  firstSeenDate: '2026-12-06',
+                  admissionDate: '2026-12-06',
+                  admissionTime: '10:00',
+                }),
+              },
+            })
+          ),
+      },
+      dailyRecordWriteRepository: { updatePartial },
+    });
+
+    expect(updatePartial).toHaveBeenCalledTimes(2);
+    expect(updatePartial).toHaveBeenNthCalledWith(1, '2026-12-06', {
+      'beds.R2.admissionDate': '2026-12-01',
+      'beds.R2.admissionTime': '08:30',
+    });
+    expect(updatePartial).toHaveBeenNthCalledWith(2, '2026-12-07', {
+      'beds.R4.admissionDate': '2026-12-01',
+      'beds.R4.admissionTime': '08:30',
+    });
+  });
+
   it('falls back to patientName matching when rut is missing', async () => {
     const sourcePatient = DataFactory.createMockPatient('R2', {
       patientName: 'Paciente Sin Rut',

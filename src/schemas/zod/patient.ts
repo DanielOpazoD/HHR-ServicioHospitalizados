@@ -125,6 +125,7 @@ const MedicalHandoffEntrySchema = z.object({
 });
 
 import { PatientData } from '@/types/domain/patient';
+import { normalizeClinicalCribObject } from '@/shared/census/clinicalCribPolicy';
 
 export const PatientDataSchema: z.ZodType<PatientData, z.ZodTypeDef, unknown> = z.lazy(() =>
   z
@@ -134,11 +135,14 @@ export const PatientDataSchema: z.ZodType<PatientData, z.ZodTypeDef, unknown> = 
       blockedReason: nullableOptional(z.string()),
       bedMode: z.enum(['Cama', 'Cuna']).default('Cama'),
       hasCompanionCrib: z.boolean().default(false),
-      clinicalCrib: z
-        .lazy(() => PatientDataSchema)
-        .nullable()
-        .optional()
-        .transform(v => v ?? undefined),
+      clinicalCrib: z.preprocess(
+        value => normalizeClinicalCribObject(value),
+        z
+          .lazy(() => PatientDataSchema)
+          .nullable()
+          .optional()
+          .transform(v => normalizeClinicalCribObject(v ?? undefined))
+      ),
       patientName: z.string().default(''),
       firstName: z.string().default(''),
       lastName: z.string().default(''),

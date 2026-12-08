@@ -239,15 +239,23 @@ export const copyPatientToDateDetailed = async (
   if (!sourceRecord) throw new Error(`Source record for ${command.sourceDate} not found`);
 
   const sourcePatient = sourceRecord.beds[command.sourceBedId];
-  if (!sourcePatient || !sourcePatient.patientName) {
+  if (!sourcePatient || !sourcePatient.patientName?.trim()) {
     throw new Error(`No patient found in bed ${command.sourceBedId} on ${command.sourceDate}`);
   }
 
-  await resolveTargetRecordForCopy(command.targetDate);
+  const targetRecord = await resolveTargetRecordForCopy(command.targetDate);
+  const targetBed = targetRecord.beds?.[command.targetBedId];
+  if (targetBed?.isBlocked) {
+    throw new Error('La cama de destino está bloqueada en la fecha seleccionada.');
+  }
+  if (targetBed?.patientName?.trim()) {
+    throw new Error('La cama de destino ya está ocupada en la fecha seleccionada.');
+  }
+
   const targetBedPatch = {
     [`beds.${command.targetBedId}`]: preparePatientForCarryover(sourcePatient, command.targetBedId),
   } as DailyRecordPatch;
-  await updatePartial(command.targetDate, targetBedPatch);
+  await updatePartial(command.targetDate, targetBedPatch, { baseRecord: targetRecord });
 
   return {
     ...createCopyPatientResult({

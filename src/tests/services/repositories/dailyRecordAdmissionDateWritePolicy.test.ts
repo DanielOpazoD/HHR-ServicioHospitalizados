@@ -115,6 +115,56 @@ describe('dailyRecordAdmissionDateWritePolicy carryover episodes', () => {
     );
   });
 
+  it('allows correcting admissionDate to an earlier original date on a later episode day', () => {
+    const previous = buildRecord('2026-12-08', {
+      R1: buildPatient('R1', {
+        patientName: 'Margarita Pakarati Tuki',
+        rut: '6.335.430-9',
+        firstSeenDate: '2026-12-06',
+        admissionDate: '2026-12-06',
+      }),
+    });
+    const next = buildRecord('2026-12-08', {
+      R1: buildPatient('R1', {
+        patientName: 'Margarita Pakarati Tuki',
+        rut: '6.335.430-9',
+        firstSeenDate: '2026-12-06',
+        admissionDate: '2026-12-01',
+      }),
+    });
+
+    expect(() =>
+      assertAdmissionDatePersistencePolicy('2026-12-08', next, previous, {
+        changedPaths: ['beds.R1.admissionDate'],
+      })
+    ).not.toThrow();
+  });
+
+  it('still blocks setting a future admissionDate beyond the next day on a later episode day', () => {
+    const previous = buildRecord('2026-12-08', {
+      R1: buildPatient('R1', {
+        patientName: 'Margarita Pakarati Tuki',
+        rut: '6.335.430-9',
+        firstSeenDate: '2026-12-06',
+        admissionDate: '2026-12-06',
+      }),
+    });
+    const next = buildRecord('2026-12-08', {
+      R1: buildPatient('R1', {
+        patientName: 'Margarita Pakarati Tuki',
+        rut: '6.335.430-9',
+        firstSeenDate: '2026-12-06',
+        admissionDate: '2026-12-12',
+      }),
+    });
+
+    expect(() =>
+      assertAdmissionDatePersistencePolicy('2026-12-08', next, previous, {
+        changedPaths: ['beds.R1.admissionDate'],
+      })
+    ).toThrow('La fecha de ingreso no puede ser posterior al día siguiente del registro');
+  });
+
   it('does not compare a diagnosis patch against another bed with the same RUT', () => {
     const mariaH5C2 = buildPatient('H5C2', {
       patientName: 'Maria Nahoe Calderon',

@@ -6,6 +6,7 @@ import { BedType } from '@/types/domain/beds';
 import { getBedTypeForRecord } from '@/utils/bedTypeUtils';
 import { deepClone } from '@/utils/deepClone';
 import { normalizePatientUpcForBed } from '@/shared/census/upcBedPolicy';
+import { normalizeClinicalCribObject } from '@/shared/census/clinicalCribPolicy';
 
 export const buildClearedPatient = (record: DailyRecord, bedId: string): PatientData => {
   // Reuse the same empty-bed contract after discharge, transfer, or manual clear.
@@ -51,12 +52,15 @@ export const buildMoveOrCopyPatch = (
 
   const targetLocation = targetData?.location ?? '';
   const cloned = deepClone(sourceData);
-  if (cloned.clinicalCrib) {
+  const validCrib = normalizeClinicalCribObject(cloned.clinicalCrib);
+  if (validCrib) {
     cloned.clinicalCrib = {
-      ...cloned.clinicalCrib,
+      ...validCrib,
       bedId: targetBedId,
       location: targetLocation,
     };
+  } else {
+    cloned.clinicalCrib = undefined;
   }
 
   const patch: DailyRecordPatch = {};
