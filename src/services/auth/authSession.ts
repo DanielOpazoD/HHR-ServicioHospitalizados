@@ -1,10 +1,12 @@
 import { onAuthStateChanged, signOut as firebaseSignOut, User } from 'firebase/auth';
 import type { AuthSessionState } from '@/types/authSessionTypes';
+import type { UserRole } from '@/types/authRoleTypes';
 import { clearRoleCacheForEmail } from '@/services/auth/authPolicy';
 import {
   resolveFirebaseUserRole,
   resolveFirebaseUserRoleForBootstrap,
 } from '@/services/auth/authAccessResolution';
+import { clearRecentAuthRoleLookups } from '@/services/auth/authRoleLookup';
 import { resolveAuthSessionState } from '@/services/auth/authSessionController';
 import { recordAuthOperationalError } from '@/services/auth/authOperationalTelemetry';
 import {
@@ -16,9 +18,29 @@ import {
   createUnauthenticatedAuthSessionState,
   createUnauthorizedAuthSessionState,
   toAnonymousSignatureAuthSessionState,
+  toResolvedAuthSessionState,
 } from '@/services/auth/authSessionState';
+import { toAuthUser } from '@/services/auth/authShared';
+import { isGeneralLoginRole } from '@/shared/access/roleAccessMatrix';
 import { type AuthRuntime, defaultAuthRuntime } from '@/services/firebase-runtime/authRuntime';
 import { markPerf } from '@/shared/runtime/perfAudit';
+
+let logoutGeneration = 0;
+
+const readSignedTokenRoleClaim = async (firebaseUser: User): Promise<UserRole | null> => {
+  if (typeof firebaseUser.getIdTokenResult !== 'function') {
+    return null;
+  }
+
+  try {
+    const tokenResult = await firebaseUser.getIdTokenResult();
+    const claimRole =
+      typeof tokenResult?.claims?.role === 'string' ? tokenResult.claims.role : undefined;
+    return isGeneralLoginRole(claimRole) ? claimRole : null;
+  } catch {
+    return null;
+  }
+};
 
 interface AuthRuntimeOptions {
   authRuntime?: AuthRuntime;
@@ -28,6 +50,8 @@ const resolveAuthRuntime = ({ authRuntime }: AuthRuntimeOptions = {}): AuthRunti
   authRuntime ?? defaultAuthRuntime;
 
 export const signOut = async (options?: AuthRuntimeOptions): Promise<void> => {
+  logoutGeneration += 1;
+  clearRecentAuthRoleLookups();
   const authRuntime = resolveAuthRuntime(options);
   await authRuntime.ready;
   const userEmail = authRuntime.getCurrentUser()?.email;
@@ -57,6 +81,7 @@ export const onAuthSessionStateChange = (
 ): (() => void) => {
   const authRuntime = resolveAuthRuntime(options);
   let active = true;
+  let revision = 0;
   let unsubscribeAuth = () => {};
 
   markPerf('auth-session:runtime-ready-wait-start');
@@ -68,8 +93,13 @@ export const onAuthSessionStateChange = (
       }
 
       unsubscribeAuth = onAuthStateChanged(authRuntime.auth, async (firebaseUser: User | null) => {
+        const eventRevision = ++revision;
+        const generation = logoutGeneration;
+        const isCurrent = () => active && revision === eventRevision && generation === logoutGeneration;
+
         markPerf('auth-session:firebase-event', firebaseUser ? 'user' : 'null');
         if (!firebaseUser) {
+          clearRecentAuthRoleLookups();
           resetAuthClaimSyncSnapshot();
           await callback(createUnauthenticatedAuthSessionState());
           return;
@@ -88,21 +118,50 @@ export const onAuthSessionStateChange = (
           return;
         }
 
+        const fastPathClaimRole = await readSignedTokenRoleClaim(firebaseUser);
+        if (!isCurrent()) {
+          return;
+        }
+
+        if (fastPathClaimRole) {
+          markPerf('auth-session:claim-fast-path', fastPathClaimRole);
+          await callback(toResolvedAuthSessionState(toAuthUser(firebaseUser, fastPathClaimRole)));
+          if (!isCurrent()) {
+            return;
+          }
+        }
+
         try {
           markPerf('auth-session:role-resolution-start');
           const sessionState = await resolveAuthSessionState(firebaseUser, {
-            signOutUnauthorizedUser: () => firebaseSignOut(authRuntime.auth),
+            signOutUnauthorizedUser: async () => {
+              if (isCurrent()) {
+                await firebaseSignOut(authRuntime.auth);
+              }
+            },
             resolveFirebaseUserRole,
           });
+          if (!isCurrent()) {
+            return;
+          }
           markPerf('auth-session:role-resolution-done', sessionState.status);
           if (sessionState.status !== 'authorized') {
             resetAuthClaimSyncSnapshot();
           }
-          await callback(sessionState);
-          if (sessionState.status === 'authorized' && sessionState.user.role) {
+          const matchesFastPath =
+            Boolean(fastPathClaimRole) &&
+            sessionState.status === 'authorized' &&
+            sessionState.user.role === fastPathClaimRole;
+          if (!matchesFastPath) {
+            await callback(sessionState);
+          }
+          if (isCurrent() && sessionState.status === 'authorized' && sessionState.user.role) {
             void ensureUserRoleClaim(firebaseUser, sessionState.user.role);
           }
         } catch (error) {
+          if (!isCurrent() || fastPathClaimRole) {
+            return;
+          }
           resetAuthClaimSyncSnapshot();
           const operationalError = recordAuthOperationalError(
             'on_auth_session_state_change',
@@ -178,6 +237,12 @@ export const resolveCurrentAuthSessionState = async (
       displayName: 'Anonymous Doctor',
       role: 'viewer',
     });
+  }
+
+  const fastPathClaimRole = await readSignedTokenRoleClaim(firebaseUser);
+  if (fastPathClaimRole) {
+    markPerf('auth-current:claim-fast-path', fastPathClaimRole);
+    return toResolvedAuthSessionState(toAuthUser(firebaseUser, fastPathClaimRole));
   }
 
   try {

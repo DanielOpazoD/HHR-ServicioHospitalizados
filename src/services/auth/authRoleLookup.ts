@@ -12,6 +12,7 @@ type CheckUserRoleCallableData = {
 };
 
 export const AUTH_ROLE_LOOKUP_UNAVAILABLE_CODE = 'auth/role-lookup-unavailable';
+const RECENT_ROLE_LOOKUP_REUSE_MS = 10_000;
 
 export const resolveCallableRole = (
   response: CheckUserRoleCallableData | null | undefined
@@ -26,12 +27,16 @@ export const resolveCallableRole = (
 
 export const createAuthRoleLookupService = (
   functionsRuntime: Pick<FunctionsRuntime, 'getFunctions'> = defaultFunctionsRuntime
-) => ({
-  getDynamicRoleForEmail: async (email: string): Promise<UserRole | null> => {
-    try {
-      const cleanEmail = normalizeEmail(email);
-      if (!cleanEmail) return null;
+) => {
+  let lookupGeneration = 0;
+  const inFlightLookups = new Map<string, { generation: number; lookup: Promise<UserRole | null> }>();
+  const recentLookups = new Map<string, { role: UserRole | null; expiresAt: number }>();
 
+  const runRoleLookup = async (
+    cleanEmail: string,
+    generation: number
+  ): Promise<UserRole | null> => {
+    try {
       markPerf('auth-role:lookup-start');
       const functions = await functionsRuntime.getFunctions();
       const checkUserRole = httpsCallable<Record<string, never>, CheckUserRoleCallableData>(
@@ -41,6 +46,12 @@ export const createAuthRoleLookupService = (
       const response = await checkUserRole({});
       const role = resolveCallableRole(response.data);
       markPerf('auth-role:lookup-done', role ?? 'none');
+      if (generation === lookupGeneration) {
+        recentLookups.set(cleanEmail, {
+          role,
+          expiresAt: Date.now() + RECENT_ROLE_LOOKUP_REUSE_MS,
+        });
+      }
       return role;
     } catch (error) {
       markPerf('auth-role:lookup-error');
@@ -50,9 +61,44 @@ export const createAuthRoleLookupService = (
           ? error.message
           : 'No se pudo consultar el rol actual del usuario.'
       );
+    } finally {
+      if (inFlightLookups.get(cleanEmail)?.generation === generation) {
+        inFlightLookups.delete(cleanEmail);
+      }
     }
-  },
-});
+  };
+
+  return {
+    clearRecentLookups: (): void => {
+      lookupGeneration += 1;
+      recentLookups.clear();
+      inFlightLookups.clear();
+    },
+    getDynamicRoleForEmail: async (email: string): Promise<UserRole | null> => {
+      const cleanEmail = normalizeEmail(email);
+      if (!cleanEmail) return null;
+
+      const recentLookup = recentLookups.get(cleanEmail);
+      if (recentLookup && recentLookup.expiresAt > Date.now()) {
+        return recentLookup.role;
+      }
+      recentLookups.delete(cleanEmail);
+
+      const existingLookup = inFlightLookups.get(cleanEmail);
+      if (existingLookup) {
+        return existingLookup.lookup;
+      }
+
+      const generation = lookupGeneration;
+      const lookup = runRoleLookup(cleanEmail, generation);
+      inFlightLookups.set(cleanEmail, { generation, lookup });
+      return lookup;
+    },
+  };
+};
 
 const authRoleLookupService = createAuthRoleLookupService();
 export const getDynamicRoleForEmail = authRoleLookupService.getDynamicRoleForEmail;
+export const clearRecentAuthRoleLookups = (): void => {
+  authRoleLookupService.clearRecentLookups();
+};

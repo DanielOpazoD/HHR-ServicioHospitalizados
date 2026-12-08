@@ -1,8 +1,12 @@
+import { useEffect, useSyncExternalStore } from 'react';
 import { resolveModuleFromPathname } from '@/hooks/controllers/appStateNavigationController';
 import type { ModuleType } from '@/constants/navigationConfig';
 import { preloadCensusComponentsChunk } from '@/features/census';
+import { lazyWithRetry } from '@/utils/lazyWithRetry';
 
 type LoadRouteComponents = () => Promise<unknown>;
+type AuthenticatedAppShellComponent =
+  typeof import('@/app-shell/runtime/AuthenticatedAppShell').AuthenticatedAppShell;
 
 export interface AuthenticatedRoutePreloadOptions {
   pathname: string | undefined;
@@ -14,8 +18,64 @@ export interface AuthenticatedShellPreloadOptions {
   loadAuthenticatedShell?: LoadRouteComponents;
 }
 
-const defaultLoadAuthenticatedShell: LoadRouteComponents = () =>
-  import('@/app-shell/runtime/AuthenticatedAppShell');
+// Cache the resolved shell component so App.tsx can mount it directly without
+// entering a <Suspense> fallback (React 19 holds revealed Suspense content back ~300 ms).
+let loadedAuthenticatedShell: AuthenticatedAppShellComponent | null | undefined;
+let authenticatedShellLoadPromise: Promise<{
+  default: AuthenticatedAppShellComponent;
+}> | null = null;
+const shellListeners = new Set<() => void>();
+const notifyShellListeners = () => shellListeners.forEach(listener => listener());
+const subscribeShell = (listener: () => void) => {
+  shellListeners.add(listener);
+  return () => {
+    shellListeners.delete(listener);
+  };
+};
+
+const loadAuthenticatedShellModule = (): Promise<{ default: AuthenticatedAppShellComponent }> => {
+  authenticatedShellLoadPromise ??= import('@/app-shell/runtime/AuthenticatedAppShell')
+    .then(module => {
+      loadedAuthenticatedShell = module.AuthenticatedAppShell;
+      notifyShellListeners();
+      return { default: module.AuthenticatedAppShell };
+    })
+    .catch(error => {
+      authenticatedShellLoadPromise = null;
+      throw error;
+    });
+
+  return authenticatedShellLoadPromise;
+};
+
+export const LazyAuthenticatedAppShell = lazyWithRetry(loadAuthenticatedShellModule);
+
+export const useLoadedAuthenticatedAppShell = (
+  enabled = true
+): AuthenticatedAppShellComponent | null | undefined => {
+  const loaded = useSyncExternalStore(
+    subscribeShell,
+    () => loadedAuthenticatedShell,
+    () => undefined
+  );
+
+  useEffect(() => {
+    if (!enabled || loaded !== undefined) {
+      return;
+    }
+
+    void loadAuthenticatedShellModule().catch(() => {
+      if (loadedAuthenticatedShell === undefined) {
+        loadedAuthenticatedShell = null;
+        notifyShellListeners();
+      }
+    });
+  }, [enabled, loaded]);
+
+  return loaded;
+};
+
+const defaultLoadAuthenticatedShell: LoadRouteComponents = () => loadAuthenticatedShellModule();
 
 const defaultLoadCensusComponents: LoadRouteComponents = () => preloadCensusComponentsChunk();
 

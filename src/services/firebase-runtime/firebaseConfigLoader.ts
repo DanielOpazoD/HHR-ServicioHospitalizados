@@ -47,14 +47,12 @@ const getCachedConfig = (): FirebaseOptions | null => {
 const FETCH_TIMEOUT_MS = 8_000;
 
 const fetchRuntimeConfig = async (): Promise<FirebaseOptions> => {
-  const configUrl = `/.netlify/functions/firebase-config?t=${Date.now()}&mode=recovery`;
+  const configUrl = '/.netlify/functions/firebase-config';
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
 
   try {
     const response = await fetch(configUrl, {
-      cache: 'no-store',
-      headers: { 'Cache-Control': 'no-cache' },
       signal: controller.signal,
     });
 
