@@ -360,4 +360,65 @@ describe('dailyRecordRepositorySyncService', () => {
       vi.useRealTimers();
     }
   });
+
+  it('drops an older out-of-order realtime snapshot if a newer snapshot already arrived', async () => {
+    let emitRecord: ((record: DailyRecord | null, hasPendingWrites: boolean) => void) | null = null;
+    let resolveFirstLocalRead!: (record: DailyRecord | null) => void;
+    let resolveSecondLocalRead!: (record: DailyRecord | null) => void;
+
+    vi.mocked(getRecordFromIndexedDB)
+      .mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            resolveFirstLocalRead = resolve;
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            resolveSecondLocalRead = resolve;
+          })
+      );
+
+    vi.mocked(subscribeToRecord).mockImplementationOnce((_date, callback) => {
+      emitRecord = callback;
+      return vi.fn();
+    });
+
+    const olderRemote = {
+      date: '2026-03-03',
+      beds: { R1: { bedId: 'R1', patientName: 'Paciente Viejo' } },
+      lastUpdated: '2026-03-03T10:00:00.000Z',
+    } as unknown as DailyRecord;
+    const newerRemote = {
+      date: '2026-03-03',
+      beds: { R2: { bedId: 'R2', patientName: 'Paciente Movido' } },
+      lastUpdated: '2026-03-03T10:05:00.000Z',
+    } as unknown as DailyRecord;
+
+    const callback = vi.fn();
+    subscribeDetailed('2026-03-03', callback);
+
+    // Snapshot 1 arrives first, then Snapshot 2 arrives while Snapshot 1 is awaiting IndexedDB.
+    emitRecord!(olderRemote, false);
+    emitRecord!(newerRemote, false);
+
+    // Snapshot 2 resolves FIRST, then Snapshot 1 resolves AFTER.
+    resolveSecondLocalRead(null);
+    await Promise.resolve();
+    await Promise.resolve();
+    resolveFirstLocalRead(null);
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    expect(callback).toHaveBeenCalledTimes(1);
+    expect(callback).toHaveBeenCalledWith(
+      expect.objectContaining({
+        record: expect.objectContaining({
+          lastUpdated: '2026-03-03T10:05:00.000Z',
+        }),
+      }),
+      false
+    );
+    expect(saveToIndexedDB).toHaveBeenCalledTimes(1);
+  });
 });

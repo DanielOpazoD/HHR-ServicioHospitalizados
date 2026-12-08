@@ -35,6 +35,7 @@ import {
   assertNoSamePathRemoteMutation,
   hasRemoteAppliedMutation,
 } from '@/services/storage/sync/firestoreSyncConflictPolicy';
+import { findPatientErasures } from '@/services/repositories/dailyRecordErasureGuard';
 
 const STRICT_REMOTE_DRIFT_TOLERANCE_MS = 0;
 
@@ -86,8 +87,24 @@ interface ResolvedSyncRecordForTask {
   record: DailyRecord | null;
   resolution: NonNullable<SyncTask['syncContract']>['resolution'];
   acceptedVersion?: string;
+  remoteVersion?: string;
   selectedTruth?: SyncQueueSelectedTruth;
 }
+
+const assertOutboxReplayDoesNotErasePatients = (
+  remoteRecord: DailyRecord,
+  candidateRecord: DailyRecord
+): void => {
+  const erasures = findPatientErasures(remoteRecord, candidateRecord);
+  if (erasures.length === 0) {
+    return;
+  }
+
+  const detail = erasures.map(entry => `${entry.bedId} (${entry.remotePatientName})`).join(', ');
+  throw new ConcurrencyError(
+    `Sync queue: replay blocked to prevent erasing remote patient(s) in ${detail} for ${candidateRecord.date}.`
+  );
+};
 
 const resolveRecordForSyncTask = async (
   task: SyncTask,
@@ -115,16 +132,19 @@ const resolveRecordForSyncTask = async (
     };
   }
 
+  const remoteRecord = docToRecord(remoteData, record.date);
+
   if (!shouldRevalidateAgainstRemote(remoteLastUpdated, task.syncContract?.expectedVersion)) {
     assertSyncQueueConcurrency(record, remoteLastUpdated);
+    assertOutboxReplayDoesNotErasePatients(remoteRecord, record);
     return {
       record,
       resolution: 'accepted',
       acceptedVersion: record.lastUpdated,
+      remoteVersion: remoteLastUpdated,
     };
   }
 
-  const remoteRecord = docToRecord(remoteData, record.date);
   assertNoSamePathRemoteMutation(task, remoteData, remoteRecord, record);
   const mergedRecord = resolveDailyRecordConflict(remoteRecord, record, {
     changedPaths: task.syncContract?.changedPaths,
@@ -158,10 +178,13 @@ const resolveRecordForSyncTask = async (
     );
   }
 
+  assertOutboxReplayDoesNotErasePatients(remoteRecord, consistency.record);
+
   return {
     record: consistency.record,
     resolution: 'merged',
     acceptedVersion: consistency.record.lastUpdated,
+    remoteVersion: remoteLastUpdated,
   };
 };
 

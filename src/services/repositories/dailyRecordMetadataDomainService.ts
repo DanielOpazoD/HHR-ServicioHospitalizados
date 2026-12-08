@@ -15,5 +15,8 @@ export const ensureDailyRecordDateTimestamp = (record: DailyRecordMetadataState)
 };
 
 export const touchDailyRecordLastUpdated = (record: DailyRecordMetadataState): void => {
-  record.lastUpdated = new Date().toISOString();
+  const previousMs = record.lastUpdated ? new Date(record.lastUpdated).getTime() : Number.NaN;
+  const nowMs = Date.now();
+  const nextMs = Number.isFinite(previousMs) ? Math.max(nowMs, previousMs + 1) : nowMs;
+  record.lastUpdated = new Date(nextMs).toISOString();
 };

@@ -88,6 +88,21 @@ const fixtures: { name: string; remote: DailyRecord; local: DailyRecord }[] = [
     remote: record({}),
     local: record({}),
   },
+  {
+    name: 'internal bed relocation (R1 -> R2) is not an erasure',
+    remote: record({ R1: bed('Paciente Trasladado'), R2: bed('') }),
+    local: record({ R1: bed(''), R2: bed('Paciente Trasladado') }),
+  },
+  {
+    name: 'internal bed relocation with clinical crib (R1 -> R2) is not an erasure',
+    remote: record({ R1: bed('Madre', 'Recién Nacido'), R2: bed('') }),
+    local: record({ R1: bed(''), R2: bed('Madre', 'Recién Nacido') }),
+  },
+  {
+    name: 'same-name patient already occupying another bed on remote does not mask a real erasure',
+    remote: record({ R1: bed('Juan'), R2: bed('Juan') }),
+    local: record({ R1: bed('Juan'), R2: bed('') }),
+  },
 ];
 
 describe('findPatientErasures client/server parity', () => {
@@ -98,5 +113,25 @@ describe('findPatientErasures client/server parity', () => {
       local as unknown as Record<string, unknown>
     );
     expect(server).toEqual(client);
+  });
+
+  it('allows internal bed relocation with or without clinical crib without flagging erasure', () => {
+    const moveMain = clientFindPatientErasures(
+      record({ R1: bed('Paciente Trasladado'), R2: bed('') }),
+      record({ R1: bed(''), R2: bed('Paciente Trasladado') })
+    );
+    expect(moveMain).toEqual([]);
+
+    const moveWithCrib = clientFindPatientErasures(
+      record({ R1: bed('Madre', 'Recién Nacido'), R2: bed('') }),
+      record({ R1: bed(''), R2: bed('Madre', 'Recién Nacido') })
+    );
+    expect(moveWithCrib).toEqual([]);
+
+    const duplicateNameErasure = clientFindPatientErasures(
+      record({ R1: bed('Juan'), R2: bed('Juan') }),
+      record({ R1: bed('Juan'), R2: bed('') })
+    );
+    expect(duplicateNameErasure).toEqual([{ bedId: 'R2', remotePatientName: 'Juan' }]);
   });
 });

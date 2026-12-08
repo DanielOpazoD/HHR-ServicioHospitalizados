@@ -61,11 +61,13 @@ vi.mock('@/services/storage/firestore/firestoreServiceRuntime', () => ({
 }));
 
 import { collection, doc, getDoc, setDoc, Timestamp } from 'firebase/firestore';
+import { getRecordDocRef } from '@/services/storage/firestore/firestoreShared';
 import {
   asFirestoreUpdatePayload,
   assertFirestoreConcurrency,
   ConcurrencyError,
   createDeletedRecordRef,
+  resetHistorySnapshotThrottleForTests,
   saveHistorySnapshot,
   saveRecordAtomically,
 } from '@/services/storage/firestore/firestoreWriteSupport';
@@ -222,6 +224,40 @@ describe('firestoreWriteSupport', () => {
 
     expect(createDeletedRecordRef('2026-03-23')).toEqual(expect.objectContaining({ kind: 'doc' }));
     expect(asFirestoreUpdatePayload({ status: 'ok' })).toEqual({ status: 'ok' });
+  });
+
+  it('throttles repeated scalar history snapshots within 60s and reuses concurrency doc cache', async () => {
+    resetHistorySnapshotThrottleForTests();
+    vi.mocked(getRecordDocRef).mockReturnValueOnce({
+      kind: 'recordDocRef',
+      path: 'hospitals/hhr/dailyRecords/2026-03-24',
+    } as never);
+    vi.mocked(getDoc).mockResolvedValueOnce({
+      exists: () => true,
+      data: () => ({ lastUpdated: '2026-03-24T10:00:00.000Z', census: 'cached-from-cas' }),
+    } as never);
+
+    await assertFirestoreConcurrency(
+      { path: 'hospitals/hhr/dailyRecords/2026-03-24' } as never,
+      '2026-03-24T10:00:00.000Z',
+      'conflict',
+      'partial update',
+      { toleranceMs: 0, failClosed: true }
+    );
+
+    // First snapshot reuses the cached doc from assertFirestoreConcurrency (no 2nd getDoc!).
+    await saveHistorySnapshot('2026-03-24');
+    expect(getDoc).toHaveBeenCalledTimes(1);
+    expect(setDoc).toHaveBeenCalledTimes(1);
+    expect(setDoc).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'doc' }),
+      expect.objectContaining({ census: 'cached-from-cas' })
+    );
+
+    // Immediate second call for the same date is throttled (0 extra reads or writes).
+    await saveHistorySnapshot('2026-03-24');
+    expect(getDoc).toHaveBeenCalledTimes(1);
+    expect(setDoc).toHaveBeenCalledTimes(1);
   });
 
   describe('saveRecordAtomically', () => {

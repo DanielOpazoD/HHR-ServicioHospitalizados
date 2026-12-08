@@ -1,11 +1,11 @@
 import React from 'react';
 import clsx from 'clsx';
-import { resolveAdmissionDateOptions } from '@/shared/date/admissionDateOptions';
 import {
   resolveAdmissionTimePickerModel,
   resolveAdmissionTimeValue,
 } from '@/shared/date/admissionTimeOptions';
 import { LocalDemographicsState, Origin } from './types';
+import { DemographicsAdmissionDateField } from './DemographicsAdmissionDateField';
 import { DemographicsAdmissionOriginField } from './DemographicsAdmissionOriginField';
 import { DemographicsSexField } from './DemographicsSexField';
 
@@ -44,10 +44,6 @@ export const DemographicsOriginSection: React.FC<DemographicsOriginSectionProps>
   canUseArbitraryAdmissionDate = false,
 }) => {
   const isMissingRequired = (field: string): boolean => missingRequiredFields.includes(field);
-  const admissionDateOptions = React.useMemo(
-    () => resolveAdmissionDateOptions(recordDate, localData.admissionDate),
-    [localData.admissionDate, recordDate]
-  );
   const admissionTimeModel = React.useMemo(
     () => resolveAdmissionTimePickerModel({ admissionTime: localData.admissionTime }),
     [localData.admissionTime]
@@ -111,14 +107,6 @@ export const DemographicsOriginSection: React.FC<DemographicsOriginSectionProps>
     }));
   };
 
-  const updateAdmissionDate = (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
-    const nextAdmissionDate = event.target.value;
-    setLocalData(current => ({
-      ...current,
-      admissionDate: nextAdmissionDate,
-    }));
-  };
-
   return (
     <div className="space-y-3">
       <h4 className="flex items-center gap-2 text-[11px] font-bold text-slate-800 uppercase tracking-wider pb-1.5 border-b border-slate-100">
@@ -155,49 +143,14 @@ export const DemographicsOriginSection: React.FC<DemographicsOriginSectionProps>
         />
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          <div className="space-y-1">
-            <label
-              htmlFor="demographics-admission-date"
-              className="block text-[9px] font-bold text-slate-500 uppercase tracking-wide ml-1"
-            >
-              Fecha de ingreso
-            </label>
-            {canUseArbitraryAdmissionDate ? (
-              <input
-                id="demographics-admission-date"
-                type="date"
-                aria-invalid={isMissingRequired('fecha de ingreso') || undefined}
-                className={clsx(
-                  'w-full px-2.5 py-1.5 border rounded-lg text-[13px] text-slate-700 focus:bg-white focus:ring-2 outline-none shadow-sm transition-all',
-                  isMissingRequired('fecha de ingreso')
-                    ? missingRequiredClass
-                    : 'bg-slate-50 border-transparent focus:ring-blue-500/20 focus:border-blue-500'
-                )}
-                value={localData.admissionDate}
-                onChange={updateAdmissionDate}
-              />
-            ) : (
-              <select
-                id="demographics-admission-date"
-                aria-invalid={isMissingRequired('fecha de ingreso') || undefined}
-                className={clsx(
-                  'w-full px-2.5 py-1.5 border rounded-lg text-[13px] text-slate-700 focus:bg-white focus:ring-2 outline-none shadow-sm transition-all',
-                  isMissingRequired('fecha de ingreso')
-                    ? missingRequiredClass
-                    : 'bg-slate-50 border-transparent focus:ring-blue-500/20 focus:border-blue-500'
-                )}
-                value={localData.admissionDate}
-                onChange={updateAdmissionDate}
-              >
-                <option value="">-- Seleccionar --</option>
-                {admissionDateOptions.map(option => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            )}
-          </div>
+          <DemographicsAdmissionDateField
+            localData={localData}
+            setLocalData={setLocalData}
+            recordDate={recordDate}
+            isMissingRequired={isMissingRequired('fecha de ingreso')}
+            missingRequiredClass={missingRequiredClass}
+            canUseArbitraryAdmissionDate={canUseArbitraryAdmissionDate}
+          />
 
           <div className="space-y-1">
             <label className="block text-[9px] font-bold text-slate-500 uppercase tracking-wide ml-1">

@@ -35,6 +35,7 @@ import {
   resolveStaffingSlotArray,
 } from '@/services/repositories/conflictResolutionStaffingMergeUtils';
 import { resolvePathValueWithMatrix } from '@/services/repositories/conflictResolutionPathMatrix';
+import { resolveBedRelocationsInChangedPaths } from '@/services/repositories/conflictResolutionBedRelocationPolicy';
 
 interface ConflictResolutionOptions {
   changedPaths?: string[];
@@ -170,6 +171,9 @@ const resolveByChangedPaths = (
   traceContext: ConflictResolutionTraceContext
 ): DailyRecord => {
   const patches: DailyRecordPatch = {};
+  const { patches: relocationPatches, handledBedIds: relocatedBedIds } =
+    resolveBedRelocationsInChangedPaths(remote, local, changedPaths, traceContext);
+  Object.assign(patches as Record<string, unknown>, relocationPatches);
 
   for (const path of changedPaths) {
     if (path === '*') {
@@ -197,6 +201,9 @@ const resolveByChangedPaths = (
       }
 
       if (!third) {
+        if (relocatedBedIds.has(second)) {
+          continue;
+        }
         const remoteBed = remote.beds[second];
         const localBed = local.beds[second];
         (patches as Record<string, unknown>)[`beds.${second}`] = mergePatientData(

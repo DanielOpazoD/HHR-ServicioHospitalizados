@@ -149,6 +149,24 @@ export const createDexieSyncQueueStore = (): SyncQueueStorePort => ({
       if (!existing?.id) {
         return false;
       }
+      // If earlier unacked mutations (e.g. a failed bed move) were coalesced into this task,
+      // acknowledging only the latest partial write must NOT drop earlier unacked changes.
+      // Release the pre-outbox hold so the queue drains the complete coalesced local record.
+      if (
+        mutationId &&
+        Array.isArray(existing.syncContract?.mutationIds) &&
+        existing.syncContract.mutationIds.length > 1
+      ) {
+        await hospitalDB.syncQueue.update(existing.id, {
+          nextAttemptAt: 0,
+          preOutboxHoldState: undefined,
+          preOutboxHoldOwner: undefined,
+          preOutboxHoldUntil: undefined,
+          preOutboxHoldReason: undefined,
+          preOutboxHoldHeartbeatAt: undefined,
+        });
+        return false;
+      }
       await hospitalDB.syncQueue.delete(existing.id);
       return true;
     });

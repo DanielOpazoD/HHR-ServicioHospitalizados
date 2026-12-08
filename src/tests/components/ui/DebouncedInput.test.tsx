@@ -2,6 +2,7 @@ import React from 'react';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { DebouncedInput } from '@/components/ui/DebouncedInput';
+import { flushPendingBedEdits } from '@/hooks/controllers/bedPendingEditFlushRegistry';
 
 describe('DebouncedInput', () => {
   beforeEach(() => {
@@ -133,5 +134,37 @@ describe('DebouncedInput', () => {
     // No additional onChange — the flag is properly reset on focus and
     // blur from the previous session does not leak.
     expect(handleChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('flushes pending edits immediately when flushPendingBedEdits runs before a bed move', () => {
+    const handleChange = vi.fn();
+    const { unmount } = render(<DebouncedInput value="Inicial" onChange={handleChange} debounceMs={500} />);
+    const input = screen.getByRole('textbox') as HTMLInputElement;
+
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: 'Neumonía basal derecha' } });
+    expect(handleChange).not.toHaveBeenCalled();
+
+    flushPendingBedEdits();
+    expect(handleChange).toHaveBeenCalledTimes(1);
+    expect(handleChange).toHaveBeenCalledWith('Neumonía basal derecha');
+
+    // Subsequent unmount or timer advance must NOT fire a duplicate stale edit.
+    unmount();
+    vi.advanceTimersByTime(1000);
+    expect(handleChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('flushes a pending user edit on unmount if not already flushed', () => {
+    const handleChange = vi.fn();
+    const { unmount } = render(<DebouncedInput value="" onChange={handleChange} debounceMs={500} />);
+    const input = screen.getByRole('textbox') as HTMLInputElement;
+
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: 'Celulitis pierna derecha' } });
+    unmount();
+
+    expect(handleChange).toHaveBeenCalledTimes(1);
+    expect(handleChange).toHaveBeenCalledWith('Celulitis pierna derecha');
   });
 });

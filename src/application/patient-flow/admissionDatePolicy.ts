@@ -133,18 +133,15 @@ export const resolveAdmissionDateWindowViolation = ({
 
   const normalizedRecordDate = normalizeDateOnly(recordDate);
   const normalizedFirstSeenDate = normalizeDateOnly(patient.firstSeenDate);
-  if (normalizedRecordDate !== normalizedFirstSeenDate) {
+  if (!normalizedRecordDate || !normalizedFirstSeenDate || normalizedRecordDate !== normalizedFirstSeenDate) {
     return null;
   }
 
-  const audit = resolveAdmissionDateAudit({
-    recordDate,
-    admissionDate: patient.admissionDate,
-    admissionTime: patient.admissionTime,
-    firstSeenDate: patient.firstSeenDate,
-  });
-
-  if (!audit.isSuspicious) {
+  const normalizedAdmissionDate = normalizeDateOnly(patient.admissionDate);
+  const maxAllowedDate = getNextDay(normalizedFirstSeenDate);
+  // Intentional custom past admission dates are allowed during patient entry, while future dates
+  // beyond the clinical day upper bound remain blocked to prevent calendar typos.
+  if (!normalizedAdmissionDate || normalizedAdmissionDate <= maxAllowedDate) {
     return null;
   }
 
@@ -152,10 +149,10 @@ export const resolveAdmissionDateWindowViolation = ({
     path,
     patientName: patient.patientName.trim(),
     rut: patient.rut.trim(),
-    message: audit.message || 'La fecha de ingreso no coincide con la ventana permitida.',
-    currentAdmissionDate: normalizeDateOnly(patient.admissionDate),
-    attemptedAdmissionDate: normalizeDateOnly(patient.admissionDate),
-    firstSeenDate: normalizeDateOnly(patient.firstSeenDate),
+    message: `La fecha de ingreso no puede ser posterior al día siguiente de la primera aparición observada (${maxAllowedDate}).`,
+    currentAdmissionDate: normalizedAdmissionDate,
+    attemptedAdmissionDate: normalizedAdmissionDate,
+    firstSeenDate: normalizedFirstSeenDate,
   };
 };
 

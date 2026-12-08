@@ -41,6 +41,10 @@ import {
   rememberDailyRecordPatchBaseRecord,
   type DailyRecordPatchBaseRecordRegistry,
 } from '@/hooks/controllers/dailyRecordPatchBaseRecordController';
+import {
+  reconcilePatchSuccessInQueryCache,
+  runSerializedDailyRecordPatch,
+} from '@/hooks/controllers/dailyRecordPatchQueueController';
 
 export const useDailyRecordQuery = (
   date: string,
@@ -230,12 +234,18 @@ export const usePatchDailyRecordMutation = (date: string) => {
 
   return useMutation({
     mutationFn: async (partial: DailyRecordPatch) => {
-      const baseRecord = getDailyRecordPatchBaseRecord(patchBaseRecords, partial);
-      const result = await patchDailyRecordWithCompatibility(
-        dailyRecord,
+      const rememberedBaseRecord = getDailyRecordPatchBaseRecord(patchBaseRecords, partial);
+      const result = await runSerializedDailyRecordPatch(
         date,
         partial,
-        baseRecord ? { baseRecord } : undefined
+        rememberedBaseRecord,
+        effectiveBaseRecord =>
+          patchDailyRecordWithCompatibility(
+            dailyRecord,
+            date,
+            partial,
+            effectiveBaseRecord ? { baseRecord: effectiveBaseRecord } : undefined
+          )
       );
       return { partial, result };
     },
@@ -283,9 +293,7 @@ export const usePatchDailyRecordMutation = (date: string) => {
         setDailyRecordQueryData(queryClient, date, context?.previousRecord ?? null);
         return;
       }
-      const current = queryClient.getQueryData<DailyRecordQueryResult>(
-        getDailyRecordQueryKey(date)
-      )?.record;
+      const current = reconcilePatchSuccessInQueryCache(queryClient, date, payload.result);
       if (!current) {
         return;
       }

@@ -38,6 +38,19 @@ const getRemoteLastUpdatedIso = (data: Record<string, unknown>): string | undefi
  * PC/session with stale data and are blocked.
  */
 const SAME_SESSION_TOLERANCE_MS = 30_000;
+const HISTORY_SNAPSHOT_MIN_INTERVAL_MS = 60_000;
+const CONCURRENCY_READ_CACHE_TTL_MS = 5_000;
+
+const lastHistorySnapshotAtByDate = new Map<string, number>();
+const recentConcurrencyDocCache = new Map<
+  string,
+  { data: Record<string, unknown>; cachedAt: number }
+>();
+
+export const resetHistorySnapshotThrottleForTests = (): void => {
+  lastHistorySnapshotAtByDate.clear();
+  recentConcurrencyDocCache.clear();
+};
 
 export const assertFirestoreConcurrency = async (
   docRef: DocumentReference,
@@ -56,7 +69,15 @@ export const assertFirestoreConcurrency = async (
       return;
     }
 
-    const remoteLastUpdated = getRemoteLastUpdatedIso(remoteDoc.data());
+    const remoteData = remoteDoc.data() as Record<string, unknown>;
+    if (typeof docRef?.path === 'string' && docRef.path.length > 0) {
+      recentConcurrencyDocCache.set(docRef.path, {
+        data: remoteData,
+        cachedAt: Date.now(),
+      });
+    }
+
+    const remoteLastUpdated = getRemoteLastUpdatedIso(remoteData);
     if (!remoteLastUpdated) {
       return;
     }
@@ -212,21 +233,36 @@ export const saveRecordAtomically = async (
 };
 
 export const saveHistorySnapshot = async (date: string): Promise<void> => {
+  const now = Date.now();
+  const lastSnapshotAt = lastHistorySnapshotAtByDate.get(date) ?? 0;
+  if (now - lastSnapshotAt < HISTORY_SNAPSHOT_MIN_INTERVAL_MS) {
+    return;
+  }
+
   try {
     const docRef = getRecordDocRef(date);
-    const docSnap = await getDoc(docRef);
+    const docPath = typeof docRef?.path === 'string' && docRef.path.length > 0 ? docRef.path : null;
+    const cached = docPath ? recentConcurrencyDocCache.get(docPath) : undefined;
+    let data: Record<string, unknown> | undefined;
 
-    if (!docSnap.exists()) {
-      return;
+    if (cached && now - cached.cachedAt <= CONCURRENCY_READ_CACHE_TTL_MS && docPath) {
+      recentConcurrencyDocCache.delete(docPath);
+      data = cached.data;
+    } else {
+      const docSnap = await getDoc(docRef);
+      if (!docSnap.exists()) {
+        return;
+      }
+      data = docSnap.data() as Record<string, unknown>;
     }
 
-    const data = docSnap.data();
-    const historyRef = doc(collection(docRef, 'history'), new Date().toISOString());
+    const historyRef = doc(collection(docRef, 'history'), new Date(now).toISOString());
 
     await setDoc(historyRef, {
       ...data,
       snapshotTimestamp: Timestamp.now(),
     });
+    lastHistorySnapshotAtByDate.set(date, now);
   } catch (error) {
     recordOperationalErrorTelemetry('firestore', 'save_history_snapshot', error, {
       code: 'firestore_history_snapshot_failed',

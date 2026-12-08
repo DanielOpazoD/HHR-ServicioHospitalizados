@@ -26,13 +26,66 @@ const movementAccountsForBed = (movements, bedId, patientName) =>
     return false;
   });
 
+const LEGACY_EPISODE_PREFIX = 'legacy_ep_';
+
 const trimmedName = patient =>
   String(patient && patient.patientName ? patient.patientName : '').trim();
 
+const normalizeIdentity = value =>
+  String(value || '')
+    .trim()
+    .toLowerCase();
+
+const normalizeRut = value => normalizeIdentity(value).replace(/[^0-9k]/g, '');
+
+const isSameActivePatient = (remotePatient, localPatient) => {
+  const remoteName = trimmedName(remotePatient);
+  const localName = trimmedName(localPatient);
+  if (!remoteName || !localName) return false;
+
+  const remoteEp = normalizeIdentity(remotePatient && remotePatient.clinicalEpisodeId);
+  const localEp = normalizeIdentity(localPatient && localPatient.clinicalEpisodeId);
+  if (
+    remoteEp &&
+    localEp &&
+    !remoteEp.startsWith(LEGACY_EPISODE_PREFIX) &&
+    !localEp.startsWith(LEGACY_EPISODE_PREFIX)
+  ) {
+    return remoteEp === localEp;
+  }
+
+  const remoteRut = normalizeRut(remotePatient && remotePatient.rut);
+  const localRut = normalizeRut(localPatient && localPatient.rut);
+  if (remoteRut && localRut) {
+    return remoteRut === localRut;
+  }
+
+  return normalizeIdentity(remoteName) === normalizeIdentity(localName);
+};
+
+const patientRelocatedToAnotherBed = (
+  remoteBeds,
+  localBeds,
+  sourceBedId,
+  remotePatient,
+  checkCrib
+) =>
+  Object.entries(localBeds).some(([candidateBedId, candidateBed]) => {
+    if (candidateBedId === sourceBedId || !candidateBed) return false;
+    const candidateLocal = checkCrib ? candidateBed.clinicalCrib : candidateBed;
+    if (!isSameActivePatient(remotePatient, candidateLocal)) return false;
+
+    const remoteCandidateBed = remoteBeds[candidateBedId];
+    const candidateRemote = checkCrib
+      ? remoteCandidateBed && remoteCandidateBed.clinicalCrib
+      : remoteCandidateBed;
+    return !isSameActivePatient(candidateRemote, candidateLocal);
+  });
+
 /**
  * Returns the beds where the cloud copy holds a patient the incoming record dropped without a
- * movement accounting for it. Checks both the main bed occupant and the nested clinical-crib
- * occupant ("cuna clínica").
+ * movement or internal bed relocation accounting for it. Checks both the main bed occupant and
+ * the nested clinical-crib occupant ("cuna clínica").
  *
  * @param {Record<string, unknown>} remote The current remote record (e.g. snapshot.data()).
  * @param {Record<string, unknown>} local The incoming record about to be written.
@@ -57,7 +110,8 @@ const findPatientErasures = (remote, local) => {
     if (
       remotePatientName &&
       !trimmedName(localBed) &&
-      !movementAccountsForBed(movements, bedId, remotePatientName)
+      !movementAccountsForBed(movements, bedId, remotePatientName) &&
+      !patientRelocatedToAnotherBed(remoteBeds, localBeds, bedId, remoteBed, false)
     ) {
       erasures.push({ bedId, remotePatientName });
     }
@@ -67,7 +121,14 @@ const findPatientErasures = (remote, local) => {
     if (
       remoteCribName &&
       !trimmedName(localBed && localBed.clinicalCrib) &&
-      !movementAccountsForBed(movements, bedId, remoteCribName)
+      !movementAccountsForBed(movements, bedId, remoteCribName) &&
+      !patientRelocatedToAnotherBed(
+        remoteBeds,
+        localBeds,
+        bedId,
+        remoteBed && remoteBed.clinicalCrib,
+        true
+      )
     ) {
       erasures.push({ bedId: `${bedId} (cuna clínica)`, remotePatientName: remoteCribName });
     }

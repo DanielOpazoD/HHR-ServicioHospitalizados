@@ -87,7 +87,7 @@ describe('dailyRecordAdmissionDateWritePolicy carryover episodes', () => {
     expect(() => assertAdmissionDatePersistencePolicy('2026-05-08', next, previous)).not.toThrow();
   });
 
-  it('still blocks changing admissionDate for the contaminated existing episode itself', () => {
+  it('allows setting a custom past admissionDate on the first observed day', () => {
     const previous = buildRecord('2026-05-08', {
       NEO1: buildPatient('NEO1'),
     });
@@ -97,8 +97,21 @@ describe('dailyRecordAdmissionDateWritePolicy carryover episodes', () => {
       }),
     });
 
+    expect(() => assertAdmissionDatePersistencePolicy('2026-05-08', next, previous)).not.toThrow();
+  });
+
+  it('still blocks setting a future admissionDate beyond the next day on the first observed day', () => {
+    const previous = buildRecord('2026-05-08', {
+      NEO1: buildPatient('NEO1'),
+    });
+    const next = buildRecord('2026-05-08', {
+      NEO1: buildPatient('NEO1', {
+        admissionDate: '2026-05-12',
+      }),
+    });
+
     expect(() => assertAdmissionDatePersistencePolicy('2026-05-08', next, previous)).toThrow(
-      'La fecha no coincide con la primera aparición observada.'
+      'La fecha de ingreso no puede ser posterior al día siguiente de la primera aparición observada'
     );
   });
 

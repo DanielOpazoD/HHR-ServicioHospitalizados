@@ -70,9 +70,15 @@ export class CensusManager {
     const sourcePatient = record.beds[state.sourceBedId];
     const targetPatient = record.beds[state.targetBedId];
 
-    if (!sourcePatient?.patientName)
+    if (!sourcePatient?.patientName?.trim())
       return { isValid: false, error: 'No hay paciente en la cama de origen.' };
-    if (targetPatient?.patientName && state.sourceBedId !== state.targetBedId) {
+    if (state.type === 'move' && state.sourceBedId === state.targetBedId) {
+      return { isValid: false, error: 'La cama de origen y destino no pueden ser la misma.' };
+    }
+    if (targetPatient?.isBlocked) {
+      return { isValid: false, error: 'La cama de destino está bloqueada.' };
+    }
+    if (targetPatient?.patientName?.trim() && state.sourceBedId !== state.targetBedId) {
       return { isValid: false, error: 'La cama de destino ya está ocupada.' };
     }
 
