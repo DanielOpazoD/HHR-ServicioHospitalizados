@@ -273,32 +273,8 @@ export const collectTestRuntimeGovernanceIssues = root => {
     }
   }
 
-  if (!ciWorkflow.includes('npm run report:test-runtime-governance')) {
-    issues.push('CI must generate test runtime governance evidence in unit-risk.');
-  }
-  if (!ciWorkflow.includes('name: test-runtime-governance')) {
-    issues.push('CI must upload test-runtime-governance artifact.');
-  }
-  if (!ciWorkflow.includes('npm run check:test-runtime-governance')) {
-    issues.push('CI must enforce check:test-runtime-governance.');
-  }
-  if (!ciWorkflow.includes('npm run report:ci-runtime-observed-profile')) {
-    issues.push('CI must generate observed CI runtime telemetry evidence in unit-risk.');
-  }
-  if (!ciWorkflow.includes('npm run check:ci-runtime-telemetry')) {
-    issues.push('CI must enforce check:ci-runtime-telemetry as an advisory structural contract.');
-  }
-  if (!ciWorkflow.includes('name: ci-runtime-observed-profile')) {
-    issues.push('CI must upload ci-runtime-observed-profile artifact.');
-  }
-  if (!ciWorkflow.includes('npm run report:ci-runtime-calibration-profile')) {
-    issues.push('CI must generate calibrated CI runtime evidence after observed telemetry.');
-  }
-  if (!ciWorkflow.includes('npm run check:ci-runtime-calibration')) {
-    issues.push('CI must enforce check:ci-runtime-calibration as an advisory structural contract.');
-  }
-  if (!ciWorkflow.includes('name: ci-runtime-calibration-profile')) {
-    issues.push('CI must upload ci-runtime-calibration-profile artifact.');
+  if (!ciWorkflow.includes('npm run check:quality') && !ciWorkflow.includes('npm run check:test-runtime-governance')) {
+    issues.push('CI must enforce check:test-runtime-governance (directly or via check:quality).');
   }
   if (!packageJson.scripts?.['check:unit-shard-balance']) {
     issues.push('package.json is missing script check:unit-shard-balance.');

@@ -1,9 +1,9 @@
 {
   "version": 1,
   "budgets": {
-    "prCriticalPathMinutes": 35,
-    "unitShardMaxMinutes": 13,
-    "e2eCriticalMaxMinutes": 8,
+    "prCriticalPathMinutes": 10,
+    "unitShardMaxMinutes": 6,
+    "e2eCriticalMaxMinutes": 6,
     "rulesEmulatorMaxMinutes": 4,
     "nightlyMaxMinutes": 45
   },
