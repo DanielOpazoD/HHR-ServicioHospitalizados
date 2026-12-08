@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { registerPendingBedEditFlusher } from '@/hooks/controllers/bedPendingEditFlushRegistry';
 
 interface DebouncedInputProps extends Omit<
   React.InputHTMLAttributes<HTMLInputElement>,
@@ -25,6 +26,9 @@ export const DebouncedInput: React.FC<DebouncedInputProps> = ({
   const [isFocused, setIsFocused] = useState(false);
   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const localValueRef = useRef(value);
+  const valueRef = useRef(value);
+  const onChangeRef = useRef(onChange);
   // True only when the user has typed (handleChange fired) since the
   // last focus event. Used by handleBlur to decide whether `localValue`
   // is a real pending edit (push) or a stale snapshot from a remote
@@ -49,18 +53,44 @@ export const DebouncedInput: React.FC<DebouncedInputProps> = ({
     setPrevValue(value);
   }
 
-  // Cleanup timer on unmount
   useEffect(() => {
-    return () => {
-      if (debounceTimerRef.current) {
-        clearTimeout(debounceTimerRef.current);
-      }
-    };
+    valueRef.current = value;
+    if (!isFocused) {
+      localValueRef.current = value;
+    }
+  }, [value, isFocused]);
+
+  useEffect(() => {
+    onChangeRef.current = onChange;
+  }, [onChange]);
+
+  const flushPendingEdit = useCallback(() => {
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+
+    if (hasUserEditedRef.current && localValueRef.current !== valueRef.current) {
+      const nextValue = localValueRef.current;
+      hasUserEditedRef.current = false;
+      valueRef.current = nextValue;
+      onChangeRef.current(nextValue);
+    }
   }, []);
+
+  // Register synchronous flusher (used before structural bed moves) and flush on unmount
+  useEffect(() => {
+    const unregister = registerPendingBedEditFlusher(flushPendingEdit, 'input');
+    return () => {
+      unregister();
+      flushPendingEdit();
+    };
+  }, [flushPendingEdit]);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const newValue = e.target.value;
     setLocalValue(newValue);
+    localValueRef.current = newValue;
     hasUserEditedRef.current = true;
 
     // Clear existing timer
@@ -70,7 +100,10 @@ export const DebouncedInput: React.FC<DebouncedInputProps> = ({
 
     // Set new debounce timer
     debounceTimerRef.current = setTimeout(() => {
-      onChange(newValue);
+      debounceTimerRef.current = null;
+      hasUserEditedRef.current = false;
+      valueRef.current = newValue;
+      onChangeRef.current(newValue);
     }, debounceMs);
   };
 
@@ -85,6 +118,8 @@ export const DebouncedInput: React.FC<DebouncedInputProps> = ({
 
     if (hasUserEditedRef.current && localValue !== value) {
       // Real pending edit the user made during this focus session.
+      hasUserEditedRef.current = false;
+      valueRef.current = localValue;
       onChange(localValue);
     } else if (localValue !== value) {
       // The user did not type but localValue diverged from value
@@ -92,6 +127,7 @@ export const DebouncedInput: React.FC<DebouncedInputProps> = ({
       // value rather than pushing a stale snapshot back.
       setLocalValue(value);
       setPrevValue(value);
+      localValueRef.current = value;
     }
 
     hasUserEditedRef.current = false;

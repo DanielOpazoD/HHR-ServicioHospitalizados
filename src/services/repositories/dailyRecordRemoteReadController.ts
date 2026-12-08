@@ -4,6 +4,7 @@ import {
   hasRemoteClinicalTextShrinkage,
   resolveDailyRecordPersistenceGoldenPath,
 } from '@/services/repositories/dailyRecordPersistenceGoldenPath';
+import { shouldKeepLocalRecordOverRemote } from '@/services/repositories/dailyRecordSyncCompatibility';
 import { resolveDailyRecordConflict } from '@/services/repositories/conflictResolutionMatrix';
 import {
   createGoldenPathReadResult,
@@ -39,17 +40,28 @@ export const resolveRemoteGoldenPathReadResult = async ({
   remoteReadResult,
   persistHydratedRecord = persistHydratedRecordToLocalCache,
 }: ResolveRemoteGoldenPathReadResultInput): Promise<DailyRecordReadResult> => {
-  const shouldProtectLocalClinicalText = hasRemoteClinicalTextShrinkage(
-    localCandidate?.record || null,
-    remoteReadResult.record
+  const localRecord = localCandidate?.record || null;
+  const remoteRecord = remoteReadResult.record;
+  const shouldProtectLocalClinicalText = hasRemoteClinicalTextShrinkage(localRecord, remoteRecord);
+  const areVersionsIdentical = Boolean(
+    localRecord?.lastUpdated &&
+    remoteRecord?.lastUpdated &&
+    localRecord.lastUpdated === remoteRecord.lastUpdated
   );
-  const effectiveRemoteReadResult =
-    localCandidate?.record && remoteReadResult.record && !shouldProtectLocalClinicalText
-      ? {
-          ...remoteReadResult,
-          record: resolveDailyRecordConflict(remoteReadResult.record, localCandidate.record),
-        }
-      : remoteReadResult;
+  // Merge at most once: skip when local already matches remote or when goldenPath will merge.
+  const shouldMergeRemoteWithLocal = Boolean(
+    localRecord &&
+    remoteRecord &&
+    !shouldProtectLocalClinicalText &&
+    !areVersionsIdentical &&
+    !shouldKeepLocalRecordOverRemote(localRecord, remoteRecord)
+  );
+  const effectiveRemoteReadResult = shouldMergeRemoteWithLocal
+    ? {
+        ...remoteReadResult,
+        record: resolveDailyRecordConflict(remoteRecord!, localRecord!),
+      }
+    : remoteReadResult;
   const goldenPath = resolveDailyRecordPersistenceGoldenPath({
     localRecord: localCandidate?.record || null,
     remoteRecord: effectiveRemoteReadResult.record,

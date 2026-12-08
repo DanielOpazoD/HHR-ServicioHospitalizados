@@ -31,6 +31,7 @@ export interface RemoteWriteState {
   userSafeMessage?: string;
   blockingReason?: 'regression' | 'version_mismatch' | 'validation';
   blockingError?: Error;
+  confirmedLastUpdated?: string;
 }
 
 export const createRemoteWriteState = (): RemoteWriteState => ({
@@ -98,6 +99,7 @@ export const buildSaveResult = (date: string, state: RemoteWriteState) =>
     blockingReason: state.blockingReason,
     repairApplied: false,
     blockingError: state.blockingError,
+    confirmedLastUpdated: state.confirmedLastUpdated,
   });
 
 export const buildPartialUpdateResult = (
@@ -123,6 +125,7 @@ export const buildPartialUpdateResult = (
     blockingReason: state.blockingReason,
     repairApplied: false,
     blockingError: state.blockingError,
+    confirmedLastUpdated: state.confirmedLastUpdated,
   });
 
 export const buildBlockedSaveResult = (date: string, state: RemoteWriteState) =>

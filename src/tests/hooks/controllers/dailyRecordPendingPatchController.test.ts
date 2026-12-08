@@ -181,4 +181,60 @@ describe('dailyRecordPendingPatchController', () => {
 
     expect(localStorage.getItem(PENDING_DAILY_RECORD_PATCH_STORAGE_KEY)).toBeNull();
   });
+
+  it('protects an in-flight whole-bed move from stale snapshots and releases it once confirmed', () => {
+    const previousRecord = DataFactory.createMockDailyRecord('2025-01-08');
+    const movedPatient = DataFactory.createMockPatient('R2', {
+      patientName: 'Paciente Trasladado',
+      rut: '11.111.111-1',
+      pathology: 'Neumonía basal',
+      clinicalEpisodeId: 'ep-move-1',
+    });
+    const clearedSource = DataFactory.createMockPatient('R1', {
+      patientName: '',
+      rut: '',
+      pathology: '',
+      clinicalEpisodeId: undefined,
+    });
+    previousRecord.beds.R1 = clearedSource;
+    previousRecord.beds.R2 = movedPatient;
+
+    const staleIncoming = DataFactory.createMockDailyRecord('2025-01-08');
+    staleIncoming.beds.R1 = DataFactory.createMockPatient('R1', {
+      patientName: 'Paciente Trasladado',
+      rut: '11.111.111-1',
+      pathology: 'Neumonía basal',
+      clinicalEpisodeId: 'ep-move-1',
+    });
+    staleIncoming.beds.R2 = DataFactory.createMockPatient('R2', {
+      patientName: '',
+      rut: '',
+      pathology: '',
+      clinicalEpisodeId: undefined,
+    });
+
+    registerPendingDailyRecordPatch('2025-01-08', {
+      'beds.R2': movedPatient,
+      'beds.R1': clearedSource,
+    });
+
+    releaseConfirmedPendingDailyRecordPatches('2025-01-08', staleIncoming, previousRecord);
+    const protectedRecord = applyPendingExplicitCensusPatch(
+      '2025-01-08',
+      staleIncoming,
+      previousRecord
+    );
+
+    expect(protectedRecord.beds.R2.patientName).toBe('Paciente Trasladado');
+    expect(protectedRecord.beds.R2.pathology).toBe('Neumonía basal');
+    expect(protectedRecord.beds.R1.patientName).toBe('');
+
+    // Once Firestore confirms the move, the pending entry is released.
+    const confirmedIncoming = DataFactory.createMockDailyRecord('2025-01-08');
+    confirmedIncoming.beds.R1 = clearedSource;
+    confirmedIncoming.beds.R2 = movedPatient;
+
+    releaseConfirmedPendingDailyRecordPatches('2025-01-08', confirmedIncoming, previousRecord);
+    expect(localStorage.getItem(PENDING_DAILY_RECORD_PATCH_STORAGE_KEY)).toBeNull();
+  });
 });

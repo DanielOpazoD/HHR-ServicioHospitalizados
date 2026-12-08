@@ -33,6 +33,7 @@ export interface SaveDailyRecordResult {
   blockingReason?: 'regression' | 'version_mismatch' | 'validation';
   repairApplied: boolean;
   blockingError?: Error;
+  confirmedLastUpdated?: string;
 }
 
 type SaveDailyRecordResultInput = Pick<
@@ -64,6 +65,7 @@ export interface UpdatePartialDailyRecordResult {
   blockingReason?: 'regression' | 'version_mismatch' | 'validation';
   repairApplied: boolean;
   blockingError?: Error;
+  confirmedLastUpdated?: string;
 }
 
 type UpdatePartialDailyRecordResultInput = Pick<

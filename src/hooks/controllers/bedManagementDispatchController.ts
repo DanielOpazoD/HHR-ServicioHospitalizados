@@ -14,6 +14,7 @@ import { bedManagementDispatchLogger } from '@/hooks/controllers/hookControllerL
 import { buildBedMovementAuditDetails } from '@/services/admin/auditClinicalEventCatalog';
 import { recordOperationalTelemetry } from '@/services/observability/operationalTelemetryRecorder';
 import { buildBedPatchFailureTelemetryEvent } from '@/hooks/controllers/bedManagementHealthTelemetry';
+import { applyPatches } from '@/utils/patchUtils';
 export interface BedManagementValidationPort {
   processFieldValue: (
     field: keyof PatientData,
@@ -47,6 +48,12 @@ interface ExecuteBedManagementActionInput {
    * mutation. Receives the record date being edited.
    */
   ensureStaleDayEditAllowed?: (recordDate: string) => Promise<boolean>;
+  /**
+   * Optional synchronous callback invoked right before persisting a valid patch,
+   * keeping the caller's latest record reference consistent across back-to-back
+   * actions (e.g. flushing a pending diagnosis immediately before moving a bed).
+   */
+  onOptimisticPatchApplied?: (nextRecord: DailyRecord) => void;
 }
 
 const MULTIPLE_PATIENT_AUDIT_FIELD_PRIORITY = ['rut', 'patientName'];
@@ -213,6 +220,7 @@ export const executeBedManagementAction = async ({
   bedAudit,
   patchRecord,
   ensureStaleDayEditAllowed,
+  onOptimisticPatchApplied,
 }: ExecuteBedManagementActionInput): Promise<boolean> => {
   if (!currentRecord) {
     return false;
@@ -236,6 +244,7 @@ export const executeBedManagementAction = async ({
     }
 
     try {
+      onOptimisticPatchApplied?.(applyPatches(currentRecord, patch));
       await patchRecord(patch);
       try {
         auditActionIntent(validatedAction, currentRecord, bedAudit);

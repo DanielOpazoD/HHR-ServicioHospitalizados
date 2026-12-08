@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { PatientInputSchema } from '@/schemas/inputSchemas';
 import { useAuditContext } from '@/context/AuditContext';
+import { getNextDay, normalizeDateOnly } from '@/utils/clinicalDayUtils';
 import {
   DemographicSubset,
   LocalDemographicsState,
@@ -108,6 +109,19 @@ export const useDemographicsLogic = ({
       });
       if (!birthDateValidation.success) {
         setError(birthDateValidation.error.issues[0].message);
+        return;
+      }
+    }
+
+    if (localData.admissionDate) {
+      const normalizedAdmissionDate = normalizeDateOnly(localData.admissionDate);
+      const normalizedRecordDate = normalizeDateOnly(recordDate);
+      if (!normalizedAdmissionDate) {
+        setError('La fecha de ingreso debe tener un formato válido (AAAA-MM-DD).');
+        return;
+      }
+      if (normalizedRecordDate && normalizedAdmissionDate > getNextDay(normalizedRecordDate)) {
+        setError('La fecha de ingreso no puede ser posterior al día siguiente del registro.');
         return;
       }
     }

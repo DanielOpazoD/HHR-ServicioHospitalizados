@@ -19,9 +19,13 @@ import type { SyncDailyRecordResult } from '@/services/repositories/contracts/da
 const resolveSubscriptionResult = async (
   date: string,
   remoteRecord: DailyRecord | null,
-  remoteAvailability: 'resolved' | 'missing' | 'unavailable'
-): Promise<SyncDailyRecordResult> => {
+  remoteAvailability: 'resolved' | 'missing' | 'unavailable',
+  isStale?: () => boolean
+): Promise<SyncDailyRecordResult | null> => {
   const localRecord = await getRecordFromIndexedDB(date);
+  if (isStale?.()) {
+    return null;
+  }
   const goldenPath = resolveDailyRecordPersistenceGoldenPath({
     localRecord,
     remoteRecord,
@@ -29,6 +33,9 @@ const resolveSubscriptionResult = async (
     clinicalConsistencyPhase: 'sync_publish',
   });
   if (goldenPath.shouldHydrateLocal && remoteRecord) {
+    if (isStale?.()) {
+      return null;
+    }
     try {
       await persistHydratedRecordToLocalCache(
         goldenPath.selectedRecord || remoteRecord,
@@ -45,6 +52,9 @@ const resolveSubscriptionResult = async (
         throw error;
       }
     }
+  }
+  if (isStale?.()) {
+    return null;
   }
   const record = goldenPath.selectedRecord;
   const consistency = resolveDailyRecordSyncConsistency({
@@ -79,10 +89,14 @@ export const subscribeDetailed = (
   callback: (result: SyncDailyRecordResult, hasPendingWrites: boolean) => void
 ): (() => void) => {
   let active = true;
+  let latestSequence = 0;
 
   const unsubscribe = subscribeToRecord(date, (record, hasPendingWrites, metadata) => {
+    const sequence = ++latestSequence;
+    const isStale = (): boolean => !active || sequence !== latestSequence;
+
     void (async () => {
-      if (!active) return;
+      if (isStale()) return;
 
       const migrated = record ? migrateLegacyData(record, date) : null;
       const remoteAvailability = resolveRealtimeRemoteAvailability(migrated, metadata);
@@ -99,15 +113,16 @@ export const subscribeDetailed = (
             observabilityTags: ['daily_record', 'sync', 'subscription_pending_write'],
             repairApplied: false,
           })
-        : await resolveSubscriptionResult(date, migrated, remoteAvailability);
+        : await resolveSubscriptionResult(date, migrated, remoteAvailability, isStale);
 
-      if (!active) return;
+      if (!result || isStale()) return;
       callback(result, hasPendingWrites);
     })();
   });
 
   return () => {
     active = false;
+    latestSequence += 1;
     unsubscribe();
   };
 };

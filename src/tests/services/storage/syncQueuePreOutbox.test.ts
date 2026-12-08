@@ -353,4 +353,70 @@ describe('storage/sync pre-outbox guarantees', () => {
       window.removeEventListener(DAILY_RECORD_STORE_CHANGED_EVENT, onStoreChange);
     }
   });
+
+  it('does not delete a coalesced task containing an earlier unacked bed move when only a later small edit acks', async () => {
+    const moveRecord = makeRecord('2025-01-24', '2025-01-24T10:00:00.000Z');
+    const moveContract = {
+      expectedVersion: '2025-01-24T09:55:00.000Z',
+      changedPaths: ['beds.R2', 'beds.R1'],
+      mutationId: 'mutation-bed-move-failed',
+      tabId: 'tab-writer',
+    };
+
+    // Mutation 1 (bed move) was queued and stayed pending after remote failure.
+    await queueDailyRecordSyncTaskWithLocalRecord(
+      moveRecord,
+      {
+        contexts: ['clinical'],
+        origin: 'direct_queue',
+        syncContract: moveContract,
+      },
+      { deferProcessing: true }
+    );
+
+    // Mutation 2 (unrelated small status edit) coalesces into the same pending task.
+    const smallEditRecord = makeRecord('2025-01-24', '2025-01-24T10:01:00.000Z');
+    const smallEditContract = {
+      expectedVersion: '2025-01-24T09:55:00.000Z',
+      changedPaths: ['beds.R5.status'],
+      mutationId: 'mutation-small-edit-ok',
+      tabId: 'tab-writer',
+    };
+
+    const enqueueResult = await queueDailyRecordSyncTaskWithLocalRecord(
+      smallEditRecord,
+      {
+        contexts: ['clinical'],
+        origin: 'direct_queue',
+        syncContract: smallEditContract,
+      },
+      {
+        deferProcessing: true,
+        holdForMs: 60_000,
+        preOutboxHoldOwner: 'tab-writer',
+        preOutboxHoldReason: 'awaiting_remote_ack',
+      }
+    );
+    expect(enqueueResult.mode).toBe('reused');
+
+    // Mutation 2 succeeds remotely and calls ack: it must NOT delete the coalesced task,
+    // and must release the pre-outbox hold so the queue drains the full record with the bed move.
+    await expect(ackDailyRecordSyncTask(smallEditRecord, smallEditContract)).resolves.toBe(false);
+
+    const remainingTasks = await hospitalDB.syncQueue.toArray();
+    expect(remainingTasks).toHaveLength(1);
+    expect(remainingTasks[0].preOutboxHoldUntil).toBeUndefined();
+    expect(remainingTasks[0].nextAttemptAt).toBe(0);
+    expect(remainingTasks[0].syncContract?.mutationIds).toEqual([
+      'mutation-bed-move-failed',
+      'mutation-small-edit-ok',
+    ]);
+
+    Object.defineProperty(navigator, 'onLine', { value: true, configurable: true });
+    const { processSyncQueue } = await import('@/services/storage/sync');
+    await processSyncQueue();
+
+    expect(setDoc).toHaveBeenCalledTimes(1);
+    await expect(hospitalDB.syncQueue.toArray()).resolves.toHaveLength(0);
+  });
 });

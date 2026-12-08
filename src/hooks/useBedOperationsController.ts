@@ -36,17 +36,35 @@ export const buildMoveOrCopyPatch = (
   sourceBedId: string,
   targetBedId: string
 ): DailyRecordPatch | null => {
-  const sourceData = record.beds[sourceBedId];
-  if (!sourceData?.patientName) {
+  if (!sourceBedId || !targetBedId || sourceBedId === targetBedId) {
     return null;
+  }
+
+  const sourceData = record.beds[sourceBedId];
+  const targetData = record.beds[targetBedId];
+  if (!sourceData?.patientName?.trim()) {
+    return null;
+  }
+  if (targetData?.patientName?.trim() || targetData?.isBlocked) {
+    return null;
+  }
+
+  const targetLocation = targetData?.location ?? '';
+  const cloned = deepClone(sourceData);
+  if (cloned.clinicalCrib) {
+    cloned.clinicalCrib = {
+      ...cloned.clinicalCrib,
+      bedId: targetBedId,
+      location: targetLocation,
+    };
   }
 
   const patch: DailyRecordPatch = {};
   patch[`beds.${targetBedId}`] = normalizePatientUpcForBed(
     {
-      ...deepClone(sourceData),
+      ...cloned,
       bedId: targetBedId,
-      location: record.beds[targetBedId].location,
+      location: targetLocation,
     },
     targetBedId
   );

@@ -130,6 +130,9 @@ const buildPatientFieldPatches = ({
   return patches;
 };
 
+const hasOccupiedBedPatient = (patient: PatientData | undefined): boolean =>
+  Boolean(patient?.patientName?.trim());
+
 const buildTargetBedPatient = ({
   patient,
   targetBedId,
@@ -138,15 +141,25 @@ const buildTargetBedPatient = ({
   patient: PatientData;
   targetBedId: string;
   targetLocation: PatientData['location'];
-}): PatientData =>
-  normalizePatientUpcForBed(
+}): PatientData => {
+  const cloned = deepClone(patient);
+  if (cloned.clinicalCrib) {
+    cloned.clinicalCrib = {
+      ...cloned.clinicalCrib,
+      bedId: targetBedId,
+      location: targetLocation,
+    };
+  }
+
+  return normalizePatientUpcForBed(
     {
-      ...patient,
+      ...cloned,
       bedId: targetBedId,
       location: targetLocation,
     },
     targetBedId
   );
+};
 
 const buildClearedBedPatient = ({
   bedId,
@@ -188,18 +201,29 @@ export const buildMovePatientPatches = (
   state: DailyRecord,
   sourceBedId: string,
   targetBedId: string
-): DailyRecordPatch => {
+): DailyRecordPatch | null => {
+  if (!sourceBedId || !targetBedId || sourceBedId === targetBedId) {
+    return null;
+  }
+
   const sourceData = state.beds[sourceBedId];
+  const targetData = state.beds[targetBedId];
+  if (!sourceData || !hasOccupiedBedPatient(sourceData)) {
+    return null;
+  }
+  if (hasOccupiedBedPatient(targetData) || targetData?.isBlocked) {
+    return null;
+  }
 
   return {
     [`beds.${targetBedId}`]: buildTargetBedPatient({
       patient: sourceData,
       targetBedId,
-      targetLocation: state.beds[targetBedId].location,
+      targetLocation: targetData?.location ?? '',
     }),
     [`beds.${sourceBedId}`]: buildClearedBedPatient({
       bedId: sourceBedId,
-      location: state.beds[sourceBedId].location,
+      location: sourceData.location ?? '',
     }),
   } as DailyRecordPatch;
 };
@@ -208,14 +232,28 @@ export const buildCopyPatientPatches = (
   state: DailyRecord,
   sourceBedId: string,
   targetBedId: string
-): DailyRecordPatch =>
-  ({
+): DailyRecordPatch | null => {
+  if (!sourceBedId || !targetBedId || sourceBedId === targetBedId) {
+    return null;
+  }
+
+  const sourceData = state.beds[sourceBedId];
+  const targetData = state.beds[targetBedId];
+  if (!sourceData || !hasOccupiedBedPatient(sourceData)) {
+    return null;
+  }
+  if (hasOccupiedBedPatient(targetData) || targetData?.isBlocked) {
+    return null;
+  }
+
+  return {
     [`beds.${targetBedId}`]: buildTargetBedPatient({
-      patient: deepClone(state.beds[sourceBedId]),
+      patient: sourceData,
       targetBedId,
-      targetLocation: state.beds[targetBedId].location,
+      targetLocation: targetData?.location ?? '',
     }),
-  }) as DailyRecordPatch;
+  } as DailyRecordPatch;
+};
 
 export const buildClinicalCribMultipleFieldPatches = (
   bedId: string,

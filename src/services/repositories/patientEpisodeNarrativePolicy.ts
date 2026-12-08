@@ -1,6 +1,7 @@
 import type { PatientData } from '@/services/contracts/patientServiceContracts';
 import { buildClinicalEpisodeKey } from '@/application/patient-flow/clinicalEpisode';
 import { LEGACY_EPISODE_ID_PREFIX } from '@/application/patient-flow/clinicalEpisodeIdPolicy';
+import { hasActiveBedIdentity } from '@/services/repositories/conflictResolutionBedRelocationPolicy';
 
 const EPISODE_SCOPED_PATIENT_STRUCTURED_FIELDS = new Set([
   'clinicalEvents',
@@ -65,6 +66,11 @@ export const shouldPreserveLocalPatientNarrative = (
 ): boolean => {
   if (!remotePatient || !localPatient) {
     return true;
+  }
+
+  // Never smear stale local handoff notes, devices, or events onto a bed that remote cleared.
+  if (!hasActiveBedIdentity(remotePatient) && hasActiveBedIdentity(localPatient)) {
+    return false;
   }
 
   const remoteClinicalEpisodeId = resolvePersistedClinicalEpisodeId(remotePatient);

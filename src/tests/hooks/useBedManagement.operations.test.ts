@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { useBedManagement } from '@/hooks/useBedManagement';
+import { registerPendingBedEditFlusher } from '@/hooks/controllers/bedPendingEditFlushRegistry';
 import type {
   DailyRecord,
   PersistDailyRecord,
@@ -170,6 +171,68 @@ describe('useBedManagement operations', () => {
       expect(mockPatchRecord).toHaveBeenCalledWith(
         expect.objectContaining({
           'beds.H1C1': expect.objectContaining({ bedId: 'H1C1', isUPC: false }),
+        })
+      );
+    });
+
+    it('blocks self-move and move onto an occupied bed as strict no-ops', async () => {
+      const record = createMockRecord({
+        R1: createMockPatient('R1', { patientName: 'Paciente Uno' }),
+        R2: createMockPatient('R2', { patientName: 'Paciente Dos', rut: '22.222.222-2' }),
+      });
+      const { result } = renderHook(() =>
+        useBedManagement(record, mockSaveAndUpdate, mockPatchRecord)
+      );
+
+      await runBedAction(() => result.current.moveOrCopyPatient('move', 'R1', 'R1'));
+      await runBedAction(() => result.current.moveOrCopyPatient('move', 'R1', 'R2'));
+
+      expect(mockPatchRecord).not.toHaveBeenCalled();
+    });
+
+    it('flushes buffered diagnosis edits before executing a bed move so diagnosis travels to destination bed', async () => {
+      const patient = createMockPatient('R1', { pathology: 'Diagnostico previo' });
+      const targetEmpty = createMockPatient('R2', { patientName: '', rut: '', pathology: '' });
+      const record = createMockRecord({ R1: patient, R2: targetEmpty });
+      const { result } = renderHook(() =>
+        useBedManagement(record, mockSaveAndUpdate, mockPatchRecord)
+      );
+
+      const unregister = registerPendingBedEditFlusher(() => {
+        result.current.updatePatientMultiple('R1', {
+          pathology: 'Neumonía adquirida en la comunidad',
+          cie10Code: 'J18.9',
+        });
+      }, 'input');
+
+      try {
+        await runBedAction(() => result.current.moveOrCopyPatient('move', 'R1', 'R2'));
+      } finally {
+        unregister();
+      }
+
+      expect(mockPatchRecord).toHaveBeenCalledTimes(2);
+      expect(mockPatchRecord).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({
+          'beds.R1.pathology': 'Neumonía adquirida en la comunidad',
+          'beds.R1.cie10Code': 'J18.9',
+        })
+      );
+      expect(mockPatchRecord).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          'beds.R2': expect.objectContaining({
+            bedId: 'R2',
+            patientName: 'Test Patient',
+            pathology: 'Neumonía adquirida en la comunidad',
+            cie10Code: 'J18.9',
+          }),
+          'beds.R1': expect.objectContaining({
+            bedId: 'R1',
+            patientName: '',
+            pathology: '',
+          }),
         })
       );
     });

@@ -25,6 +25,10 @@ import {
   filterDeviceDetailsToActiveOrRetired,
   shouldKeepExplicitLocalCensusValue,
 } from '@/services/repositories/conflictResolutionPatientMergeGuards';
+import {
+  hasActiveBedIdentity,
+  resolveBedRelocationsForWholeBedsMerge,
+} from '@/services/repositories/conflictResolutionBedRelocationPolicy';
 
 export const ID_BASED_ARRAY_FIELDS = new Set(['discharges', 'transfers', 'cma']);
 export const UNIQUE_ARRAY_FIELDS = new Set(['activeExtraBeds']);
@@ -184,13 +188,7 @@ export const mergePatientData = (
   preferLocal: boolean,
   traceContext?: ConflictResolutionTraceContext,
   pathPrefix = 'beds',
-  // True when the caller knows this specific bed was explicitly modified
-  // locally (e.g. came from `resolveByChangedPaths` with a `beds.<id>` path
-  // in `changedPaths`). False when merging a whole record where we cannot
-  // distinguish "intentionally cleared by user" from "never touched, just
-  // the bootstrap default". Without this flag the "preserve local clear"
-  // branch would silently drop legitimate concurrent updates from another
-  // user/tab on beds that the local actor never edited (issue #16).
+  // True only when caller knows this bed was explicitly edited locally (issue #16).
   isExplicitlyChangedPath = false
 ): PatientData => {
   if (!remotePatient && localPatient) {
@@ -230,11 +228,7 @@ export const mergePatientData = (
     return localPatient as PatientData;
   }
 
-  if (
-    preferLocal &&
-    hasPatientIdentityOrClinicalContent(localPatient) &&
-    !hasPatientIdentityOrClinicalContent(remotePatient)
-  ) {
+  if (preferLocal && hasActiveBedIdentity(localPatient) && !hasActiveBedIdentity(remotePatient)) {
     traceContext?.add({
       path: pathPrefix,
       strategy: 'copy_local_value',
@@ -363,14 +357,16 @@ export const mergeBeds = (
   preferLocal: boolean,
   traceContext?: ConflictResolutionTraceContext,
   pathPrefix = 'beds',
-  // Forwarded to `mergePatientData` for every bed in this merge. Pass `true`
-  // only when the caller knows every bed under `pathPrefix` was explicitly
-  // edited locally (e.g. `resolveByChangedPaths` with a `'beds'` root path).
-  // Default `false` keeps the safe whole-record semantics where we cannot
-  // tell intentional clears apart from untouched bootstrap defaults.
+  // Forwarded to `mergePatientData`; default `false` keeps safe whole-record semantics (issue #16).
   isExplicitlyChangedPath = false
 ): Record<string, PatientData> => {
-  const merged: Record<string, PatientData> = {};
+  const { resolvedBeds, handledBedIds } = resolveBedRelocationsForWholeBedsMerge(
+    remoteBeds || {},
+    localBeds || {},
+    preferLocal,
+    traceContext
+  );
+  const merged: Record<string, PatientData> = { ...resolvedBeds };
   const bedIds = new Set([...Object.keys(remoteBeds || {}), ...Object.keys(localBeds || {})]);
   traceContext?.add({
     path: pathPrefix,
@@ -380,6 +376,9 @@ export const mergeBeds = (
   });
 
   bedIds.forEach(bedId => {
+    if (handledBedIds.has(bedId)) {
+      return;
+    }
     merged[bedId] = mergePatientData(
       remoteBeds?.[bedId],
       localBeds?.[bedId],

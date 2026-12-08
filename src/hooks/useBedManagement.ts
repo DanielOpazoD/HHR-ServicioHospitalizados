@@ -11,6 +11,7 @@ import { usePatientValidation } from './usePatientValidation';
 import { useBedAudit } from './useBedAudit';
 import type { BedAction } from '@/hooks/contracts/bedManagementActionContracts';
 import { executeBedManagementAction } from '@/hooks/controllers/bedManagementDispatchController';
+import { flushPendingBedEdits } from '@/hooks/controllers/bedPendingEditFlushRegistry';
 import { useBedManagementActionCreators } from '@/hooks/useBedManagementActionCreators';
 import type { StaleDayEditGuard } from '@/hooks/useStaleDayEditGuard';
 
@@ -111,6 +112,7 @@ export const useBedManagement = (
 
   // Use a ref to keep record stable in callbacks
   const recordRef = useRef(record);
+  const pendingEditPromisesRef = useRef<Set<Promise<boolean>>>(new Set());
   useEffect(() => {
     recordRef.current = record;
   }, [record]);
@@ -120,15 +122,44 @@ export const useBedManagement = (
   // ========================================================================
 
   const dispatchAndWait = useCallback(
-    (action: BedAction): Promise<boolean> =>
-      executeBedManagementAction({
-        currentRecord: recordRef.current,
-        action,
-        validation,
-        bedAudit,
-        patchRecord,
-        ensureStaleDayEditAllowed,
-      }),
+    (action: BedAction): Promise<boolean> => {
+      const isStructuralBedMovement =
+        action.type === 'MOVE_PATIENT' || action.type === 'COPY_PATIENT';
+
+      if (isStructuralBedMovement) {
+        // Flush any buffered diagnosis/specialty/status edits synchronously before
+        // snapshotting the source bed so clinical edits travel with the moved patient
+        // instead of leaking onto the emptied source bed.
+        flushPendingBedEdits();
+      }
+
+      const executeNow = () =>
+        executeBedManagementAction({
+          currentRecord: recordRef.current,
+          action,
+          validation,
+          bedAudit,
+          patchRecord,
+          ensureStaleDayEditAllowed,
+          onOptimisticPatchApplied: nextRecord => {
+            recordRef.current = nextRecord;
+          },
+        });
+
+      if (isStructuralBedMovement && pendingEditPromisesRef.current.size > 0) {
+        const pending = Array.from(pendingEditPromisesRef.current);
+        return Promise.allSettled(pending).then(() => executeNow());
+      }
+
+      const executionPromise = executeNow();
+      if (!isStructuralBedMovement) {
+        pendingEditPromisesRef.current.add(executionPromise);
+        void executionPromise.finally(() => {
+          pendingEditPromisesRef.current.delete(executionPromise);
+        });
+      }
+      return executionPromise;
+    },
     [validation, patchRecord, bedAudit, ensureStaleDayEditAllowed]
   );
 

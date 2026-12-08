@@ -10,10 +10,15 @@ import type { DailyRecord, DailyRecordPatch } from '@/services/storage/storageDa
 import { withRetry } from '@/utils/networkUtils';
 import { DataRegressionError } from '@/utils/integrityGuard';
 import {
-  flattenObject,
   getRecordDocRef,
   sanitizeForFirestore,
 } from '@/services/storage/firestore/firestoreShared';
+import {
+  buildAtomicBedMoveGuard,
+  hasWholeBedPatch,
+  normalizePartialPatchForFirestore,
+} from '@/services/storage/firestore/firestorePartialPatchNormalizer';
+import { updateRecordPartialAtomically } from '@/services/storage/firestore/firestorePartialWriteTransaction';
 import { isSpecialistScopedDailyRecordPatch } from '@/services/repositories/dailyRecordClinicalDomainService';
 import {
   asFirestoreUpdatePayload,
@@ -108,6 +113,16 @@ const tryRefreshCurrentUserRoleClaim = async (date: string): Promise<boolean> =>
   }
 };
 
+const createFirestoreLastUpdatedTimestamp = (iso?: string): Timestamp => {
+  if (iso && typeof Timestamp.fromDate === 'function') {
+    const parsed = new Date(iso);
+    if (Number.isFinite(parsed.getTime())) {
+      return Timestamp.fromDate(parsed);
+    }
+  }
+  return Timestamp.now();
+};
+
 export { ConcurrencyError } from '@/services/storage/firestore/firestoreWriteSupport';
 
 const buildAuthorityPatchSyncContract = (
@@ -162,7 +177,7 @@ export const saveRecordToFirestore = async (
 
     const sanitizedRecord = sanitizeForFirestore({
       ...record,
-      lastUpdated: Timestamp.now(),
+      lastUpdated: createFirestoreLastUpdatedTimestamp(record.lastUpdated),
     }) as Record<string, unknown>;
 
     const persist = () =>
@@ -207,27 +222,35 @@ export const updateRecordPartial = async (
 ): Promise<void> => {
   try {
     const docRef = getRecordDocRef(date);
-    await assertFirestoreConcurrency(
-      docRef,
-      expectedLastUpdated,
-      'El registro ha sido modificado por otro usuario. Por favor recarga la página.',
-      'partial update',
-      { toleranceMs: 0, failClosed: true }
-    );
+    const conflictMessage =
+      'El registro ha sido modificado por otro usuario. Por favor recarga la página.';
+    const useAtomicWholeBedTransaction = hasWholeBedPatch(partialData);
+
+    if (!useAtomicWholeBedTransaction) {
+      await assertFirestoreConcurrency(
+        docRef,
+        expectedLastUpdated,
+        conflictMessage,
+        'partial update',
+        { toleranceMs: 0, failClosed: true }
+      );
+    }
 
     // Specialist patches arrive in correct dot-notation (e.g. "beds.R1.medicalHandoffAudit").
-    // flattenObject would recursively expand nested objects into sub-field paths
-    // (e.g. "beds.R1.medicalHandoffAudit.lastEditor"), which causes Firestore rules
-    // to reject the write because the diff shape changes at the bed level.
+    // Whole-bed patches (moves/copies/clears) must keep "beds.<bedId>" as complete maps so
+    // optional fields omitted from cleared beds do not survive as zombie subfields in Firestore.
     const specialistScopedPatch = isSpecialistScopedDailyRecordPatch(partialData);
     const flatData = specialistScopedPatch
       ? (partialData as unknown as Record<string, unknown>)
-      : flattenObject(partialData as unknown as Record<string, unknown>);
+      : normalizePartialPatchForFirestore(partialData);
     const sanitizedPatch = sanitizeForFirestore(flatData) as Record<string, unknown>;
     const sanitizedData = sanitizeForFirestore({
       ...sanitizedPatch,
-      lastUpdated: Timestamp.now(),
+      lastUpdated: createFirestoreLastUpdatedTimestamp(options.targetLastUpdated),
     }) as Record<string, unknown>;
+    const atomicBedMoveGuard = useAtomicWholeBedTransaction
+      ? buildAtomicBedMoveGuard(partialData)
+      : undefined;
 
     try {
       const persist = async () => {
@@ -266,6 +289,27 @@ export const updateRecordPartial = async (
             buildAuthorityPatchSyncContract(options.syncContract, authorityPatch)
           );
         }
+
+        if (useAtomicWholeBedTransaction) {
+          return withRetry(
+            () =>
+              updateRecordPartialAtomically(
+                docRef,
+                asFirestoreUpdatePayload(sanitizedData),
+                expectedLastUpdated,
+                conflictMessage,
+                'partial update (atomic bed write)',
+                atomicBedMoveGuard
+              ),
+            {
+              onRetry: (err: unknown, attempt: number) =>
+                logFirestoreWriteRetry('partialUpdate', date, attempt, err),
+              shouldRetry: (err: unknown) =>
+                !(err instanceof ConcurrencyError) && !(err instanceof DataRegressionError),
+            }
+          );
+        }
+
         await saveHistorySnapshot(date);
 
         return withRetry(

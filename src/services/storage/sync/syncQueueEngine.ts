@@ -43,6 +43,7 @@ import {
   resolveSyncTaskNextAttemptAt,
   type SyncQueueEnqueueOptions,
 } from '@/services/storage/sync/syncQueueEnqueuePolicy';
+import { createSyncQueueRetryScheduler } from '@/services/storage/sync/syncQueueRetryScheduler';
 
 const SYNC_QUEUE_LEASE_MS = 30_000;
 
@@ -58,9 +59,15 @@ export const createSyncQueueEngine = ({
 }: CreateSyncQueueEngineOptions) => {
   let isProcessing = false;
   const workerId = createSyncQueueWorkerId();
+  const retryScheduler = createSyncQueueRetryScheduler(() => {
+    if (runtime.isOnline()) {
+      void processQueue();
+    }
+  });
 
   const triggerProcessing = (): void => {
     if (!runtime.isOnline()) return;
+    retryScheduler.clear();
     void processQueue();
   };
 
@@ -362,6 +369,12 @@ export const createSyncQueueEngine = ({
       );
     } finally {
       isProcessing = false;
+      if (runtime.isOnline()) {
+        void store
+          .listAll(runtime.getOwnerKey())
+          .then(remaining => retryScheduler.scheduleFromTasks(remaining, Date.now()))
+          .catch(() => {});
+      }
     }
   };
 

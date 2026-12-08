@@ -26,6 +26,7 @@ import {
 } from '@/features/census/controllers/clinicalInitialBlockCoalescingController';
 import { harmonizeEpisodeDemographicsHistorySafely } from '@/features/census/controllers/patientDemographicsEpisodeSyncController';
 import { usePatientRowCommandHandlers } from '@/features/census/components/patient-row/usePatientRowCommandHandlers';
+import { registerPendingBedEditFlusher } from '@/hooks/controllers/bedPendingEditFlushRegistry';
 
 const CLINICAL_INITIAL_BLOCK_COALESCE_MS = 400;
 
@@ -103,7 +104,13 @@ const usePatientRowUpdateAdapter = ({
     [flushPendingClinicalFields]
   );
 
-  useEffect(() => flushPendingClinicalFields, [flushPendingClinicalFields]);
+  useEffect(() => {
+    const unregister = registerPendingBedEditFlusher(flushPendingClinicalFields, 'coalescer');
+    return () => {
+      unregister();
+      flushPendingClinicalFields();
+    };
+  }, [flushPendingClinicalFields]);
 
   const updateField = useMemo(() => {
     const immediateUpdateField = buildPatientFieldUpdater({ bedId, updateSingle });

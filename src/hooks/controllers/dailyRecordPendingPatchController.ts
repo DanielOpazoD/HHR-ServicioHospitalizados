@@ -5,6 +5,12 @@ import {
   isSameEpisodeForExplicitCensusPatch,
 } from '@/services/repositories/explicitLocalCensusPatchPolicy';
 import { buildSyncMutationIdentity } from '@/services/storage/sync/syncMutationIdentity';
+import {
+  collectPendingBedMoveOverlay,
+  extractTrackableBedMoveEntries,
+  isPendingBedMoveConfirmedOrSuperseded,
+  isWholeBedPatchPath,
+} from '@/hooks/controllers/dailyRecordPendingBedMovePolicy';
 
 export const PENDING_DAILY_RECORD_PATCH_STORAGE_KEY = 'hhr_pending_daily_record_patches_v1';
 export const PENDING_DAILY_RECORD_PATCH_TTL_MS = 5 * 60 * 1000;
@@ -35,7 +41,9 @@ const isTrackableExplicitCensusPath = (path: string): boolean => {
 };
 
 const filterTrackableExplicitCensusPatch = (patch: DailyRecordPatch): DailyRecordPatch => {
-  const filteredPatch: Record<string, unknown> = {};
+  const filteredPatch: Record<string, unknown> = {
+    ...extractTrackableBedMoveEntries(patch),
+  };
   Object.entries(patch as Record<string, unknown>).forEach(([path, value]) => {
     if (isTrackableExplicitCensusPath(path)) {
       filteredPatch[path] = value;
@@ -251,6 +259,7 @@ const collectPendingExplicitCensusPatch = (
 
   const resolvedPatch: Record<string, unknown> = {};
   pendingPatches.forEach(({ patch }) => {
+    Object.assign(resolvedPatch, collectPendingBedMoveOverlay(patch, incomingRecord));
     Object.entries(patch as Record<string, unknown>).forEach(([path, value]) => {
       const [root, bedId, field] = path.split('.');
       if (root !== 'beds' || !bedId || !field || !PENDING_LOCAL_CENSUS_PATCH_FIELDS.has(field)) {
@@ -286,11 +295,21 @@ export const releaseConfirmedPendingDailyRecordPatches = (
 
   const nextEntries = pendingPatches.flatMap(entry => {
     const patchRecord = { ...(entry.patch as Record<string, unknown>) };
+    const hasWholeBedMove = Object.keys(patchRecord).some(isWholeBedPatchPath);
+    if (hasWholeBedMove && isPendingBedMoveConfirmedOrSuperseded(entry.patch, incomingRecord)) {
+      Object.keys(patchRecord).forEach(path => {
+        if (isWholeBedPatchPath(path)) {
+          delete patchRecord[path];
+        }
+      });
+    }
+
     const trackedEntries = Object.entries(patchRecord).filter(([path]) =>
       isTrackableExplicitCensusPath(path)
     );
+    const remainingWholeBedEntries = Object.keys(patchRecord).filter(isWholeBedPatchPath);
 
-    if (trackedEntries.length === 0) {
+    if (trackedEntries.length === 0 && remainingWholeBedEntries.length === 0) {
       return [];
     }
 
@@ -319,11 +338,15 @@ export const releaseConfirmedPendingDailyRecordPatches = (
     );
 
     const isRemoteConfirmed =
+      remainingWholeBedEntries.length === 0 &&
       remainingTrackedEntries.length > 0 &&
       remainingTrackedEntries.every(
         ([path, value]) => getPatchPathValue(incomingRecord, path) === value
       );
-    if (remainingTrackedEntries.length === 0 || isRemoteConfirmed) {
+    if (
+      (remainingTrackedEntries.length === 0 && remainingWholeBedEntries.length === 0) ||
+      isRemoteConfirmed
+    ) {
       return [];
     }
 

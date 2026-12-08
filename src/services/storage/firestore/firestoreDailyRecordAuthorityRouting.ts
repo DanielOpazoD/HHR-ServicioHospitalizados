@@ -24,6 +24,7 @@ import type { SyncTaskContract } from '@/services/storage/syncQueueTypes';
 
 export interface DailyRecordPartialWriteOptions {
   syncContract?: SyncTaskContract;
+  targetLastUpdated?: string;
 }
 
 export interface DailyRecordSaveWriteOptions {

@@ -149,13 +149,13 @@ describe('dailyRecordRepositoryWriteService outbox fallback', () => {
     expect(result.userSafeMessage).toContain('cola de sincronización alcanzó su límite');
   });
 
-  it('blocks full save when admissionDate falls outside the first-seen window', async () => {
+  it('blocks full save when admissionDate is beyond the next day of firstSeenDate', async () => {
     const record = buildRecord('2026-03-05');
     record.beds = {
       R1: {
         ...buildPatient('R1', 'Paciente Invalido'),
         firstSeenDate: '2026-03-05',
-        admissionDate: '2026-02-15',
+        admissionDate: '2026-03-10',
       },
     };
 

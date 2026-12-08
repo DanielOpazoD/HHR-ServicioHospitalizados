@@ -207,6 +207,7 @@ export const saveDetailed = async (record: DailyRecord, expectedLastUpdated?: st
     throw err;
   }
 
+  remoteState.confirmedLastUpdated = validatedRecord.lastUpdated;
   const syncContract = buildDailyRecordSyncContract(validatedRecord, {
     expectedVersion: command.expectedLastUpdated,
     changedPaths: ['*'],
@@ -319,6 +320,7 @@ export const updatePartialDetailed = async (
     });
   }
 
+  remoteState.confirmedLastUpdated = validatedRecord.lastUpdated;
   const nextAction = await persistLocalAndAttemptRemoteSync({
     date: command.date,
     record: validatedRecord,
@@ -327,6 +329,7 @@ export const updatePartialDetailed = async (
     remoteWrite: () =>
       updateRecordPartialToFirestore(command.date, mergedPatches, current.lastUpdated, {
         syncContract,
+        targetLastUpdated: validatedRecord.lastUpdated,
       }),
     queueLocalBeforeRemote: () =>
       queueDailyRecordSyncTaskWithLocalRecord(

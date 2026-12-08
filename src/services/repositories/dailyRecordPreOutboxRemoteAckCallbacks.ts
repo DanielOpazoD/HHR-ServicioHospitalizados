@@ -1,6 +1,7 @@
 import type { DailyRecord } from '@/types/domain/dailyRecord';
 import {
   ackDailyRecordSyncTask,
+  processSyncQueue,
   releaseDailyRecordPreOutboxHold,
   renewDailyRecordPreOutboxHold,
 } from '@/services/storage/sync';
@@ -14,7 +15,12 @@ export const buildPreOutboxRemoteAckCallbacks = (
   record: DailyRecord,
   syncContract: SyncTaskContract
 ) => ({
-  ackLocalAfterRemote: () => ackDailyRecordSyncTask(record, syncContract).then(() => {}),
+  ackLocalAfterRemote: async () => {
+    const acked = await ackDailyRecordSyncTask(record, syncContract);
+    if (!acked && typeof navigator !== 'undefined' && navigator.onLine) {
+      void processSyncQueue();
+    }
+  },
   releaseLocalPreOutboxHold: () =>
     releaseDailyRecordPreOutboxHold(record, syncContract).then(() => {}),
   renewLocalPreOutboxHold: () =>
