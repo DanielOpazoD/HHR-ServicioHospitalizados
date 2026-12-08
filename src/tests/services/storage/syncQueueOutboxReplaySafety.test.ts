@@ -107,7 +107,7 @@ describe('firestoreSyncTransport outbox replay safety', () => {
     expect(task.error).toContain('Paciente Remoto Nuevo');
   });
 
-  it('forwards the freshly read remoteVersion as expectedLastUpdated when publishing a merged task via enforced callable', async () => {
+  it('merges disjoint handoff updates and preserves the syncContract expectedVersion for enforced callable replay', async () => {
     const remote = makeRecord('2026-05-11', '2026-05-11T10:20:00.000Z');
     remote.beds.R1 = makePatient('R1', 'Paciente Uno', '11.111.111-1');
     remote.beds.R1.handoffNoteDayShift = 'Nota día remota';
@@ -139,8 +139,16 @@ describe('firestoreSyncTransport outbox replay safety', () => {
 
     expect(mockAuthorityCallable).toHaveBeenCalledWith(
       expect.objectContaining({
-        expectedLastUpdated: '2026-05-11T10:20:00.000Z',
+        expectedLastUpdated: '2026-05-11T10:00:00.000Z',
         mode: 'enforced',
+        record: expect.objectContaining({
+          beds: expect.objectContaining({
+            R1: expect.objectContaining({
+              handoffNoteDayShift: 'Nota día remota',
+              handoffNoteNightShift: 'Nota noche local',
+            }),
+          }),
+        }),
       })
     );
     await expect(hospitalDB.syncQueue.toArray()).resolves.toHaveLength(0);

@@ -70,7 +70,7 @@ export const assertFirestoreConcurrency = async (
     }
 
     const remoteData = remoteDoc.data() as Record<string, unknown>;
-    if (typeof docRef.path === 'string' && docRef.path.length > 0) {
+    if (typeof docRef?.path === 'string' && docRef.path.length > 0) {
       recentConcurrencyDocCache.set(docRef.path, {
         data: remoteData,
         cachedAt: Date.now(),
@@ -241,14 +241,12 @@ export const saveHistorySnapshot = async (date: string): Promise<void> => {
 
   try {
     const docRef = getRecordDocRef(date);
-    const cached =
-      typeof docRef.path === 'string' && docRef.path.length > 0
-        ? recentConcurrencyDocCache.get(docRef.path)
-        : undefined;
+    const docPath = typeof docRef?.path === 'string' && docRef.path.length > 0 ? docRef.path : null;
+    const cached = docPath ? recentConcurrencyDocCache.get(docPath) : undefined;
     let data: Record<string, unknown> | undefined;
 
-    if (cached && now - cached.cachedAt <= CONCURRENCY_READ_CACHE_TTL_MS) {
-      recentConcurrencyDocCache.delete(docRef.path);
+    if (cached && now - cached.cachedAt <= CONCURRENCY_READ_CACHE_TTL_MS && docPath) {
+      recentConcurrencyDocCache.delete(docPath);
       data = cached.data;
     } else {
       const docSnap = await getDoc(docRef);

@@ -229,14 +229,10 @@ const syncDailyRecord = async (
       }
 
       if (shouldUseDailyRecordAuthorityCallable()) {
-        const expectedLastUpdated =
-          resolved.resolution === 'merged' && resolved.remoteVersion
-            ? resolved.remoteVersion
-            : task.syncContract?.expectedVersion;
         const response = await saveDailyRecordWithClinicalAuthorityCallable({
           date: recordToWrite.date,
           record: recordToWrite,
-          expectedLastUpdated,
+          expectedLastUpdated: task.syncContract?.expectedVersion,
           mode: 'enforced',
           origin: task.origin,
           syncContract: task.syncContract,

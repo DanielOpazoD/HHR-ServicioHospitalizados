@@ -113,11 +113,25 @@ const tryRefreshCurrentUserRoleClaim = async (date: string): Promise<boolean> =>
   }
 };
 
-const createFirestoreLastUpdatedTimestamp = (iso?: string): Timestamp => {
+const createFirestoreLastUpdatedTimestamp = (
+  iso?: string,
+  expectedLastUpdated?: string
+): Timestamp => {
+  const expectedMs = expectedLastUpdated ? new Date(expectedLastUpdated).getTime() : Number.NaN;
   if (iso && typeof Timestamp.fromDate === 'function') {
-    const parsed = new Date(iso);
-    if (Number.isFinite(parsed.getTime())) {
-      return Timestamp.fromDate(parsed);
+    const parsedMs = new Date(iso).getTime();
+    const isStrictlyNewerThanExpected = !Number.isFinite(expectedMs) || parsedMs > expectedMs;
+    if (Number.isFinite(parsedMs) && isStrictlyNewerThanExpected) {
+      const candidate = Timestamp.fromDate(new Date(parsedMs));
+      if (candidate) {
+        return candidate;
+      }
+    }
+  }
+  if (Number.isFinite(expectedMs) && typeof Timestamp.fromDate === 'function') {
+    const candidate = Timestamp.fromDate(new Date(Math.max(Date.now(), expectedMs + 1)));
+    if (candidate) {
+      return candidate;
     }
   }
   return Timestamp.now();
@@ -177,7 +191,7 @@ export const saveRecordToFirestore = async (
 
     const sanitizedRecord = sanitizeForFirestore({
       ...record,
-      lastUpdated: createFirestoreLastUpdatedTimestamp(record.lastUpdated),
+      lastUpdated: createFirestoreLastUpdatedTimestamp(record.lastUpdated, expectedLastUpdated),
     }) as Record<string, unknown>;
 
     const persist = () =>
@@ -246,7 +260,10 @@ export const updateRecordPartial = async (
     const sanitizedPatch = sanitizeForFirestore(flatData) as Record<string, unknown>;
     const sanitizedData = sanitizeForFirestore({
       ...sanitizedPatch,
-      lastUpdated: createFirestoreLastUpdatedTimestamp(options.targetLastUpdated),
+      lastUpdated: createFirestoreLastUpdatedTimestamp(
+        options.targetLastUpdated,
+        expectedLastUpdated
+      ),
     }) as Record<string, unknown>;
     const atomicBedMoveGuard = useAtomicWholeBedTransaction
       ? buildAtomicBedMoveGuard(partialData)
