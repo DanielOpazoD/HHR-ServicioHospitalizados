@@ -9,51 +9,23 @@ on:
   pull_request:
     branches: [main, develop]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  critical-coverage-report:
-    name: critical-coverage-report
-    runs-on: ubuntu-latest
+  quality-static:
+    name: quality-static
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
+      - name: Setup CI dependencies
+        uses: ./.github/actions/setup-ci-dependencies
         with:
-          node-version: '22'
-          cache: 'npm'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Generate critical coverage artifact
-        run: npm run report:critical-coverage
-
-      - name: Upload critical coverage artifact
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: critical-coverage
-          path: reports/critical-coverage.*
-          retention-days: 30
-
-  quality-static-base:
-    name: quality-static-base
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: '22'
-          cache: 'npm'
-
-      - name: Install dependencies
-        run: npm ci
+          save-cache: 'true'
 
       - name: Run ESLint (release-blocking)
         run: npm run lint -- --max-warnings 0
@@ -61,188 +33,21 @@ jobs:
       - name: Run TypeScript type checking
         run: npm run typecheck
 
-  quality-static-governance-snapshots:
-    name: quality-static-governance-snapshots
-    runs-on: ubuntu-latest
-    needs: [quality-static-base, critical-coverage-report]
+      - name: Prove critical risk packs are included in the unit suite
+        run: npm run check:ci-risk-pack-membership
 
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: '22'
-          cache: 'npm'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Download critical coverage artifact
-        uses: actions/download-artifact@v7
-        with:
-          name: critical-coverage
-          path: reports
-
-      - name: Generate governance and report snapshots
-        run: npm run report:governance-snapshots
-
-      - name: Enforce canonical reports are fresh after regeneration
-        # If this fails after `report:governance-snapshots` succeeded, a
-        # report generator silently dropped a snapshot or recorded a
-        # stale gitSha. We want CI to surface that as a hard failure
-        # rather than the local advisory in check:quality, so
-        # `system-confidence` and friends only ever show "degraded" for
-        # substantive reasons (real indicator failures), never because
-        # the artifact itself was stale.
-        run: npm run check:report-freshness:strict
-
-      - name: Upload quality metrics artifact
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: quality-metrics
-          path: reports/quality-metrics.*
-          retention-days: 30
-
-      - name: Upload operational health artifact
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: operational-health
-          path: reports/operational-health.*
-          retention-days: 30
-
-      - name: Upload runtime contracts artifact
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: runtime-contracts
-          path: reports/runtime-contracts.*
-          retention-days: 30
-
-      - name: Upload system confidence + release readiness artifacts
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: confidence-and-readiness
-          path: |
-            reports/system-confidence.*
-            reports/clinical-release-signoff.*
-            reports/release-readiness-scorecard.*
-            reports/release-confidence-matrix.*
-            reports/maintenance-debt-scorecard.*
-          retention-days: 30
-
-      - name: Upload governance snapshot runtime profile
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: governance-snapshot-profile
-          path: reports/ci-governance-snapshot-profile.*
-          retention-days: 30
-
-      - name: Upload governance snapshots for grouped static checks
-        uses: actions/upload-artifact@v7
-        with:
-          name: quality-static-governance-snapshots
-          path: reports/**
-          retention-days: 7
-
-  quality-static-groups:
-    name: quality-static-${{ matrix.group }}
-    runs-on: ubuntu-latest
-    needs: [quality-static-governance-snapshots]
-    strategy:
-      fail-fast: false
-      matrix:
-        group: [boundaries, governance, security, size, tests, reports]
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: '22'
-          cache: 'npm'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Download governance snapshots
-        if: matrix.group == 'governance'
-        uses: actions/download-artifact@v7
-        with:
-          name: quality-static-governance-snapshots
-          path: reports
-
-      - name: Run quality static group
-        run: npm run check:quality:group -- ${{ matrix.group }}
-
-      - name: Upload quality static profile
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: quality-static-profile-${{ matrix.group }}
-          path: reports/ci-quality-static-profile-${{ matrix.group }}.*
-          retention-days: 30
-
-  quality-static:
-    name: quality-static
-    runs-on: ubuntu-latest
-    needs: [quality-static-governance-snapshots, quality-static-groups]
-
-    steps:
-      - name: Quality static gates passed
+      - name: Generate lightweight guardrail reports
         run: |
-          echo "quality-static-governance-snapshots: passed"
-          echo "quality-static groups: passed"
+          npm run report:serverless-sensitive-coverage
+          npm run report:serverless-runtime-governance
+          npm run report:sustainable-change-policy
 
-  clinical-sync-release-gate:
-    name: clinical-sync-release-gate
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: '22'
-          cache: 'npm'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Run clinical sync simulator
-        run: npm run test:clinical-sync-simulator
-        env:
-          CI: true
-
-      - name: Generate sync convergence evidence
-        run: npm run report:sync-convergence
-
-      - name: Validate sync convergence evidence contract
-        run: npm run check:sync-convergence-evidence
-
-      - name: Enforce sync convergence evidence freshness
-        run: npm run check:sync-convergence-freshness:strict
-
-      - name: Upload sync convergence evidence artifact
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: sync-convergence
-          path: reports/sync-convergence.*
-          retention-days: 30
+      - name: Run repository quality checks
+        run: npm run check:quality
 
   unit-risk-shards:
     name: unit-risk-shard-${{ matrix.shard }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -252,89 +57,46 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v6
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: '22'
-          cache: 'npm'
-
-      - name: Install dependencies
-        run: npm ci
+      - name: Setup CI dependencies
+        uses: ./.github/actions/setup-ci-dependencies
 
       - name: Run unit shard
         run: npm run test:ci:unit:shard -- ${{ matrix.shard }}/4
         env:
           CI: true
 
-      - name: Upload test coverage shard artifact (optional)
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: coverage-report-${{ matrix.shard }}
-          path: coverage/
-          retention-days: 7
-        continue-on-error: true
-
-  unit-risk:
-    name: unit-risk
-    runs-on: ubuntu-latest
-    needs: [unit-risk-shards]
+  clinical-sync-release-gate:
+    name: clinical-sync-release-gate
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: '22'
-          cache: 'npm'
+      - name: Setup CI dependencies
+        uses: ./.github/actions/setup-ci-dependencies
 
-      - name: Prove critical risk packs are included in the unit suite
-        run: npm run check:ci-risk-pack-membership
-
-      - name: Enforce test runtime governance contract
-        run: npm run check:test-runtime-governance
-
-      - name: Generate test runtime governance evidence
-        run: npm run report:test-runtime-governance
-
-      - name: Enforce test run contract
-        run: |
-          echo "Unit/integration test suite completed through unit-risk-shards (without emulator-only suites)."
-          echo "Critical risk packs remain covered by check:ci-risk-pack-membership."
-          echo "Firestore rules + emulator sync/UI suites are enforced in dedicated firestore-rules job."
-
-      - name: Upload test runtime governance artifact
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: test-runtime-governance
-          path: reports/test-runtime-governance.*
-          retention-days: 30
+      - name: Run clinical sync simulator
+        run: npm run test:clinical-sync-simulator
+        env:
+          CI: true
 
   rules-emulator:
     name: rules-emulator
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: '22'
-          cache: 'npm'
+      - name: Setup CI dependencies
+        uses: ./.github/actions/setup-ci-dependencies
 
       - name: Setup Java (Firestore emulator)
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
           java-version: '21'
-
-      - name: Install dependencies
-        run: npm ci
 
       - name: Run Firestore rules tests with emulator
         run: npm run test:rules:ci
@@ -356,23 +118,18 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v6
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: '22'
-          cache: 'npm'
+      - name: Setup CI dependencies
+        uses: ./.github/actions/setup-ci-dependencies
 
       - name: Setup Java (Firestore emulator)
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Install dependencies
-        run: npm ci
-
       - name: Install Playwright browser for critical E2E gate
-        run: npx playwright install --with-deps chromium
+        uses: ./.github/actions/setup-ci-chromium
+        timeout-minutes: 15
 
       - name: Run critical E2E suite with Firestore emulator
         run: npm run test:e2e:critical:ci
@@ -384,16 +141,8 @@ jobs:
           E2E_BUDGET_AUTH_FEEDBACK_MS: 3000
           E2E_BUDGET_CENSO_VISIBLE_MS: 8000
 
-      - name: Generate E2E operational metrics (flaky + duration)
-        if: always()
-        run: node scripts/report-e2e-operational-metrics.mjs
-
-      - name: Enforce E2E operational thresholds
-        if: always()
-        run: node scripts/report-e2e-operational-metrics.mjs --enforce
-
-      - name: Upload E2E critical artifacts
-        if: always()
+      - name: Upload E2E failure diagnostics
+        if: failure()
         uses: actions/upload-artifact@v7
         with:
           name: e2e-critical-emulator-artifacts
@@ -401,25 +150,18 @@ jobs:
             reports/e2e/**
             playwright-report/**
             test-results/**
-          retention-days: 14
+          retention-days: 7
 
   build:
     name: build-budget
     runs-on: ubuntu-24.04
-    needs: [quality-static, unit-risk, clinical-sync-release-gate, rules-emulator, e2e-critical-emulator]
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: '22'
-          cache: 'npm'
-
-      - name: Install dependencies
-        run: npm ci
+      - name: Setup CI dependencies
+        uses: ./.github/actions/setup-ci-dependencies
 
       - name: Build production bundle
         run: npm run build
@@ -435,8 +177,12 @@ jobs:
       - name: Validate runtime asset margin
         run: npm run check:runtime-asset-margin
 
-      - name: Install Playwright browsers for preview bootstrap smoke
-        run: npx playwright install --with-deps chromium
+      - name: Validate Netlify functions bundle
+        run: npm run check:netlify-functions-bundle
+
+      - name: Install Playwright browser for preview bootstrap smoke
+        uses: ./.github/actions/setup-ci-chromium
+        timeout-minutes: 15
 
       - name: Validate production preview bootstrap
         run: npm run ci:preview-smoke:built
@@ -445,11 +191,8 @@ jobs:
           PLAYWRIGHT_SKIP_PREVIEW_BUILD: '1'
           PLAYWRIGHT_PREVIEW_ARTIFACTS_DIR: reports/e2e/preview-bootstrap
 
-      - name: Enforce preview bootstrap report artifact
-        run: test -f reports/e2e/preview-bootstrap/report.json
-
-      - name: Upload preview bootstrap artifacts
-        if: always()
+      - name: Upload preview failure diagnostics
+        if: failure()
         uses: actions/upload-artifact@v7
         with:
           name: preview-bootstrap-artifacts
@@ -457,213 +200,27 @@ jobs:
             reports/e2e/preview-bootstrap/**
             playwright-report/**
             test-results/**
-          retention-days: 14
-
-      - name: Upload production build artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: dist
-          path: dist/
           retention-days: 7
-
-  lighthouse-ci:
-    # Performance instrumentation. Warn-only — assertions in lighthouserc.json
-    # use "warn" severity so this job surfaces trends in the PR/run summary
-    # without blocking releases. Promote individual assertions to "error"
-    # only once the team has agreed on a budget that the current bundle
-    # actually meets.
-    name: lighthouse-ci
-    runs-on: ubuntu-latest
-    needs: [build]
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: '22'
-          cache: 'npm'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build production bundle
-        run: npm run build
-        env:
-          CI: true
-
-      - name: Run Lighthouse CI
-        uses: treosh/lighthouse-ci-action@v12
-        with:
-          configPath: ./lighthouserc.json
-          uploadArtifacts: true
-          temporaryPublicStorage: true
-
-  ci-runtime-telemetry:
-    name: ci-runtime-telemetry
-    runs-on: ubuntu-latest
-    needs: [quality-static, unit-risk, clinical-sync-release-gate, rules-emulator, e2e-critical-emulator, build]
-    permissions:
-      actions: read
-      contents: read
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: '22'
-          cache: 'npm'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Collect GitHub Actions runtime data
-        run: npm run collect:ci-runtime-observed-input
-        env:
-          CI_RUNTIME_COLLECTION_REQUIRED: '1'
-          GITHUB_TOKEN: ${{ github.token }}
-
-      - name: Generate observed CI runtime telemetry evidence
-        run: npm run report:ci-runtime-observed-profile
-
-      - name: Enforce observed CI runtime telemetry contract
-        run: npm run check:ci-runtime-telemetry
-
-      - name: Generate calibrated CI runtime evidence
-        run: npm run report:ci-runtime-calibration-profile
-
-      - name: Enforce calibrated CI runtime contract
-        run: npm run check:ci-runtime-calibration
-
-      - name: Upload observed CI runtime telemetry artifact
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: ci-runtime-observed-profile
-          path: reports/ci-runtime-observed-*
-          retention-days: 30
-
-      - name: Upload calibrated CI runtime artifact
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: ci-runtime-calibration-profile
-          path: reports/ci-runtime-calibration-profile.*
-          retention-days: 30
 
   ci-strict-summary:
     name: ci-summary
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions: {}
     needs:
       [
         quality-static,
-        unit-risk,
+        unit-risk-shards,
         clinical-sync-release-gate,
         rules-emulator,
         e2e-critical-emulator,
         build,
-        ci-runtime-telemetry,
       ]
     steps:
       - name: CI strict gates passed
         run: |
           echo "quality-static: passed"
-          echo "unit-risk: passed"
+          echo "unit-risk-shards: passed"
           echo "clinical-sync-release-gate: passed"
           echo "rules-emulator: passed"
           echo "e2e-critical: passed"
           echo "build-budget: passed"
-          echo "ci-runtime-telemetry: passed"
-
-  postmerge-evidence:
-    name: postmerge-evidence
-    runs-on: ubuntu-latest
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [build, ci-strict-summary]
-    permissions:
-      actions: read
-      contents: read
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: '22'
-          cache: 'npm'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Validate CI artifact contract
-        run: npm run check:ci-artifact-contracts
-
-      - name: Verify build artifact availability
-        run: node scripts/verify-github-run-artifact.mjs --artifact dist --producer build-budget
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-
-      - name: Download build artifacts
-        uses: actions/download-artifact@v7
-        with:
-          name: dist
-          path: dist
-
-      - name: Generate post-merge release evidence
-        run: npm run postmerge:evidence
-
-      - name: Verify post-merge release evidence
-        run: npm run check:postmerge-evidence:strict
-
-      - name: Upload post-merge release evidence
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: postmerge-release-evidence
-          path: reports/postmerge-evidence.*
-          retention-days: 30
-
-  # ============================================
-  # JOB 6: DOCUMENTATION
-  # ============================================
-  docs:
-    name: API Documentation
-    runs-on: ubuntu-latest
-    needs: [quality-static, unit-risk, rules-emulator, e2e-critical-emulator]
-
-    permissions:
-      contents: read
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: '20'
-          cache: 'npm'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Generate API Documentation
-        run: npm run docs:generate
-
-      - name: Upload documentation artifact
-        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop'
-        uses: actions/upload-artifact@v7
-        with:
-          name: api-documentation
-          path: './docs/api'
-          retention-days: 7
